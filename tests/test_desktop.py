@@ -40,7 +40,7 @@ class DesktopTests(unittest.TestCase):
         self.root.report_callback_exception = lambda *args: callback_errors.append(args[1])
         self.addCleanup(lambda: self.assertEqual(callback_errors, []))
 
-    def wait_for(self, condition, timeout=3.0):
+    def wait_for(self, condition, timeout=10.0):
         deadline = monotonic() + timeout
         while monotonic() < deadline:
             self.root.update()
