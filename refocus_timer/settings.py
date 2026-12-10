@@ -19,7 +19,8 @@ APP_DIR = (
     Path(sys.executable).resolve().parent if getattr(sys, "frozen", False)
     else Path(__file__).resolve().parent.parent
 )
-INI_NAME = "snaptimer.ini"
+INI_NAME = "refocus_timer.ini"
+LEGACY_INI_NAME = "snaptimer.ini"  # Used before the app was renamed from SnapTimer
 RESTART_FRACTIONS = ("None", "1/2", "1/3", "1/4", "1/5")
 NO_COLOR = 0x1FFFFFFF  # Lazarus clNone. Colors outside 0–0xFFFFFF use the display default.
 
@@ -147,11 +148,19 @@ def color_value(hex_color: str) -> int:
 def settings_path(explicit: Path | None, portable: bool) -> Path:
     if explicit is not None:
         return explicit.expanduser().resolve()
+    # An existing SnapTimer file stays in use where it is, so alarm paths relative to it keep working.
     sidecar = APP_DIR / INI_NAME
-    if portable or sidecar.is_file():
+    legacy_sidecar = APP_DIR / LEGACY_INI_NAME
+    if sidecar.is_file():
+        return sidecar
+    if legacy_sidecar.is_file():
+        return legacy_sidecar
+    if portable:
         return sidecar
     profile = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    return profile / "SnapTimer" / INI_NAME
+    current = profile / "RefocusTimer" / INI_NAME
+    legacy = profile / "SnapTimer" / LEGACY_INI_NAME
+    return legacy if legacy.is_file() and not current.is_file() else current
 
 
 class SettingsStore:

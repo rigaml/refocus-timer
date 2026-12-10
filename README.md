@@ -1,20 +1,20 @@
-# SnapTimer for Windows
+# Refocus Timer for Windows
 
-SnapTimer is a compact countdown timer and stopwatch for Windows 10 and 11. This project is a Python port of Dan Hersam’s [original SnapTimer 0.2 for Lazarus](https://github.com/jaden/SnapTimer).
+Refocus Timer is a compact, always-on-top countdown timer and stopwatch for Windows 10 and 11 that helps you refocus when your mind wanders. It is designed with ADHD in mind. The project began as a Python port of Dan Hersam’s [original SnapTimer 0.2 for Lazarus](https://github.com/jaden/SnapTimer).
 
-## Run SnapTimer
+## Run Refocus Timer
 
-Extract the Windows release ZIP and open **SnapTimer.exe** from File Explorer, or build the executable using the instructions below. The portable x86 executable bundles Python, Tk, icons, alarm sounds, and countdown music. It targets standard Windows desktop PCs with x86, x64, or ARM64 processors. Windows on ARM runs it through its built-in x86 emulation. Use a regular Windows desktop session with Explorer for the notification area features.
+Extract the Windows release ZIP and open **RefocusTimer.exe** from File Explorer, or build the executable using the instructions below. The portable x86 executable bundles Python, Tk, icons, alarm sounds, and countdown music. It targets standard Windows desktop PCs with x86, x64, or ARM64 processors. Windows on ARM runs it through its built-in x86 emulation. Use a regular Windows desktop session with Explorer for the notification area features.
 
-To run from source, install [Python for Windows](https://www.python.org/downloads/windows/) with Tcl/Tk. Python 3.15 is recommended. The app also runs from source on Python 3.11 and later. Double-click **SnapTimer.pyw** or run:
+To run from source, install [Python for Windows](https://www.python.org/downloads/windows/) with Tcl/Tk. Python 3.15 is recommended. The app also runs from source on Python 3.11 and later. Double-click **RefocusTimer.pyw** or run:
 
-    python -m snaptimer
+    python -m refocus_timer
 
 The source has no third-party runtime dependencies. Both launchers accept a duration in the configured units. Omit it to use the saved duration.
 
-    .\dist\SnapTimer.exe 20 --start
-    python -m snaptimer 0
-    python -m snaptimer 5 --ini .\break.ini
+    .\dist\RefocusTimer.exe 20 --start
+    python -m refocus_timer 0
+    python -m refocus_timer 5 --ini .\break.ini
 
 ## Use the timer
 
@@ -24,12 +24,12 @@ The source has no third-party runtime dependencies. Both launchers accept a dura
 - Enable **Show elapsed time** in **⋯ → Options → General** to see a smaller clock to the right of the countdown. It counts from the first Start through pauses and automatic restarts. Stop/Reset freezes that total and the next Start begins at zero. The elapsed time turns red after 30 minutes; change the limit beside the option. The number beneath it counts how many times the countdown ran out and restarted automatically.
 - Enable **Restart the countdown after the alarm** in **⋯ → Options → General** to show the restart fraction beside the duration. Choose **None** to repeat the original duration, pick **1/2**, **1/3**, **1/4**, or **1/5**, or enter a decimal greater than 0 and at most 1. Press **Enter** or leave the field to apply it. Each shortened restart uses that fraction of the previous duration, rounded down to a whole second with a one-minute minimum. Reset returns to the starting duration.
 - Use **⋯ → Options** to select message, Windows notification, WAV, and program/file alarms. Use **Test** beside each alarm to try it immediately. Windows controls where notification icons appear and can suppress notification pop-ups when Do Not Disturb is on.
-- **Play music during the countdown** is enabled by default in **⋯ → Options → Alarms**. SnapTimer plays the bundled tracks in numeric order. Each countdown gets one looping track, and the playlist wraps after the last track. Pause holds the track at its current position, and Reset returns to the first track. An automatic restart with music waits for the WAV alarm before starting the next countdown. Without a message box to dismiss, that alarm plays once. When running from source, place any additional numbered MP3 or WAV files in `snaptimer/assets/music`.
+- **Play music during the countdown** is enabled by default in **⋯ → Options → Alarms**. Refocus Timer plays the bundled tracks in numeric order. Each countdown gets one looping track, and the playlist wraps after the last track. Pause holds the track at its current position, and Reset returns to the first track. An automatic restart with music waits for the WAV alarm before starting the next countdown. Without a message box to dismiss, that alarm plays once. When running from source, place any additional numbered MP3 or WAV files in `refocus_timer/assets/music`.
 - Right-click the notification icon to see the time and controls. Click it to restore a window minimized to the notification area or to pause or resume a visible timer.
 - Moving the pointer out of the timer window switches to compact mode and keeps the clock at the size you set by resizing the window. Move the pointer back over the clock to restore the controls. Use **Ctrl+M** or right-click the time to switch modes manually.
 - Resize the window to change the clock text size. Set the font family, style, and colors in **⋯ → Options → Appearance**.
 
-Settings are saved automatically by default to **%LOCALAPPDATA%\SnapTimer\snaptimer.ini**. The first-run defaults keep the window on top, remember its position, show elapsed time, and restart the countdown after playing `alarm_03.wav`. The clock uses bold green Arial on a black background. For a portable setup, launch once with **--portable** from a writable folder. Subsequent launches use the INI beside the executable when it exists. You can also copy in an existing SnapTimer INI or use **--ini PATH** to give an instance its own settings. Relative alarm paths are first resolved beside the INI, then beside the executable or source launcher, and then against the bundled assets.
+Settings are saved automatically by default to **%LOCALAPPDATA%\RefocusTimer\refocus_timer.ini**. If you used this app under its earlier name, SnapTimer, it keeps using your existing **snaptimer.ini**. The first-run defaults keep the window on top, remember its position, show elapsed time, and restart the countdown after playing `alarm_03.wav`. The clock uses bold green Arial on a black background. For a portable setup, launch once with **--portable** from a writable folder. Subsequent launches use the INI beside the executable when it exists. You can also copy in an existing SnapTimer INI or use **--ini PATH** to give an instance its own settings. Relative alarm paths are first resolved beside the INI, then beside the executable or source launcher, and then against the bundled assets.
 
 ## Project structure
 
@@ -51,7 +51,7 @@ Run the timer, settings, and sound sequencing tests from a PowerShell prompt at 
 
 On an interactive Windows desktop with an audio device and Explorer, enable the desktop integration checks before running the same suite:
 
-    $env:SNAPTIMER_GUI_TESTS = '1'
+    $env:REFOCUS_TIMER_GUI_TESTS = '1'
     python -B -m unittest discover -s tests -v
 
 To reproduce the portable x86 build, run the following with a **32-bit** installation of Python with Tcl/Tk. Use an interpreter matching the desired architecture to build a native x64 or ARM64 version.
@@ -60,7 +60,7 @@ To reproduce the portable x86 build, run the following with a **32-bit** install
     .\.build-env\Scripts\python.exe -m pip install -r requirements-build.txt
     .\.build-env\Scripts\python.exe build.py
 
-The build writes **dist/SnapTimer.exe** and includes numbered MP3 and WAV files present in `snaptimer/assets/music`. To create **dist/SnapTimer-Windows.zip** for distribution, make FFmpeg available on PATH and run:
+The build writes **dist/RefocusTimer.exe** and includes numbered MP3 and WAV files present in `refocus_timer/assets/music`. To create **dist/RefocusTimer-Windows.zip** for distribution, make FFmpeg available on PATH and run:
 
     .\.build-env\Scripts\python.exe build.py --release
 
@@ -70,9 +70,13 @@ You can pass the path to FFmpeg after `--release`. The ZIP contains the executab
 
 The original [SnapTimer](https://github.com/jaden/SnapTimer) was written by Dan Hersam and described as freeware in the original readme. The bundled sounds and icons come from the supplied source. The original project credits [Freesound](https://freesound.org/), A1 Free Sound Effects, and FatCow's icon collection.
 
-Countdown recording credits and licenses are listed in `MUSIC-CREDITS.md` in the Windows ZIP and in `snaptimer/assets/music/ATTRIBUTION.md` in the source folder.
+Countdown recording credits and licenses are listed in `MUSIC-CREDITS.md` in the Windows ZIP and in `refocus_timer/assets/music/ATTRIBUTION.md` in the source folder.
 
 ## Changelog
+
+### 2026-12-10
+
+- Renamed the app from SnapTimer to Refocus Timer, including the executable, Python package, and settings file. Existing SnapTimer settings remain in use.
 
 ### 2026-12-08
 

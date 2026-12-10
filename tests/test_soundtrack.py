@@ -2,9 +2,9 @@ from dataclasses import replace
 from pathlib import Path
 import unittest
 
-from snaptimer.settings import Settings
-from snaptimer.soundtrack import TICKING_SOUND, SoundError, Soundtrack
-from snaptimer.timer import State
+from refocus_timer.settings import Settings
+from refocus_timer.soundtrack import TICKING_SOUND, SoundError, Soundtrack
+from refocus_timer.timer import State
 
 
 class FakeAudio:

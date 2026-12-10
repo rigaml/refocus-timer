@@ -1,1 +1,0 @@
-"""SnapTimer for Windows."""

@@ -20,7 +20,7 @@ def numbered_tracks(folder: Path) -> tuple[Path, ...]:
 class MediaPlayer:
     def __init__(self) -> None:
         self.path: Path | None = None
-        self._alias = f"snaptimer{uuid4().hex}"
+        self._alias = f"refocustimer{uuid4().hex}"
 
     @staticmethod
     def _command(command: str) -> str:

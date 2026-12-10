@@ -14,7 +14,7 @@ DISPLAY_FOREGROUND = "#16253d"
 GENERAL_OPTIONS = (
     ("always_on_top", "Keep the window on top"),
     ("minimize_to_tray", "Minimize to the notification area"),
-    ("auto_start", "Start the timer when SnapTimer opens"),
+    ("auto_start", "Start the timer when Refocus Timer opens"),
     ("auto_restart", "Restart the countdown after the alarm"),
     ("hide_seconds", "Hide seconds on the display"),
     ("show_elapsed", "Show elapsed time"),
@@ -51,7 +51,7 @@ class Options(tk.Toplevel):
     ):
         super().__init__(parent)
         self.withdraw()
-        self.title("SnapTimer Options")
+        self.title("Refocus Timer Options")
         self.transient(parent)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.resizable(False, False)

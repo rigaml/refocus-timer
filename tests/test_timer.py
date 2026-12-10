@@ -1,7 +1,7 @@
 from fractions import Fraction
 import unittest
 
-from snaptimer.timer import State, Timer, format_time
+from refocus_timer.timer import State, Timer, format_time
 
 
 class Clock:

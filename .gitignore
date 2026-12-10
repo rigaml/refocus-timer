@@ -3,4 +3,5 @@
 /dist/
 __pycache__/
 *.py[cod]
+refocus_timer.ini
 snaptimer.ini

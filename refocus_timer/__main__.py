@@ -20,7 +20,7 @@ class DesktopArguments(argparse.ArgumentParser):
 
 def desktop_message(text: str) -> None:
     from ctypes import windll
-    windll.user32.MessageBoxW(None, text, "SnapTimer", 0x00010000)
+    windll.user32.MessageBoxW(None, text, "Refocus Timer", 0x00010000)
 
 
 def duration_argument(value: str) -> int:
@@ -34,7 +34,7 @@ def duration_argument(value: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = DesktopArguments(description="SnapTimer countdown and stopwatch")
+    parser = DesktopArguments(description="Refocus Timer countdown and stopwatch")
     parser.add_argument(
         "duration", nargs="?", type=duration_argument,
         help="initial duration in the configured units (0 starts in stopwatch mode)",
@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     storage.add_argument("--portable", action="store_true", help="save settings beside the app")
     args = parser.parse_args(argv)
     if sys.platform != "win32":
-        parser.error("SnapTimer requires a Windows desktop.")
+        parser.error("Refocus Timer requires a Windows desktop.")
 
     store = SettingsStore(settings_path(args.ini, args.portable))
     warning = None
@@ -62,19 +62,19 @@ def main(argv: list[str] | None = None) -> int:
         import tkinter as tk
         from tkinter import messagebox
 
-        from .app import SnapTimer
+        from .app import RefocusTimer
         from .windows import enable_dpi_awareness
 
         enable_dpi_awareness()
         root = tk.Tk()
-        SnapTimer(root, settings, store, start_immediately=args.start)
+        RefocusTimer(root, settings, store, start_immediately=args.start)
         if warning:
-            root.after_idle(lambda: messagebox.showwarning("SnapTimer Settings", warning, parent=root))
+            root.after_idle(lambda: messagebox.showwarning("Refocus Timer Settings", warning, parent=root))
         root.mainloop()
     except Exception as error:
         if sys.stderr is not None:
             raise
-        desktop_message(f"SnapTimer could not start.\n\n{error}")
+        desktop_message(f"Refocus Timer could not start.\n\n{error}")
         return 1
     return 0
 

@@ -1,4 +1,4 @@
-"""Build SnapTimer for Windows or package it as a release ZIP."""
+"""Build Refocus Timer for Windows or package it as a release ZIP."""
 
 import argparse
 import importlib.metadata
@@ -19,31 +19,31 @@ def main() -> None:
     if sys.platform != "win32":
         sys.exit("Build the executable on Windows.")
     import tkinter
-    from snaptimer.music import numbered_tracks
+    from refocus_timer.music import numbered_tracks
 
     tkinter.Tcl()
 
     project = Path(__file__).resolve().parent
     dist = project / "dist"
-    assets_target = "snaptimer/assets"
+    assets_target = "refocus_timer/assets"
     assets = project / assets_target
     music = assets / "music"
     tracks = numbered_tracks(music)
     music_credits = music / "ATTRIBUTION.md"
     if args.release:
         if not tracks or not music_credits.is_file():
-            parser.error("The release needs countdown tracks and ATTRIBUTION.md in snaptimer/assets/music.")
+            parser.error("The release needs countdown tracks and ATTRIBUTION.md in refocus_timer/assets/music.")
         wav_names = {track.with_suffix(".wav").name.casefold() for track in tracks}
         if len(wav_names) != len(tracks):
             parser.error("Each release track needs a distinct filename before its extension.")
 
-    with TemporaryDirectory(prefix="snaptimer-build-") as workspace:
+    with TemporaryDirectory(prefix="refocus-timer-build-") as workspace:
         work = Path(workspace)
         output = work / "dist" if args.release else dist
         command = [
             sys.executable, "-m", "PyInstaller",
-            "--noconfirm", "--onefile", "--windowed", "--noupx", "--name", "SnapTimer",
-            "--icon", str(assets / "images" / "snaptimer.ico"),
+            "--noconfirm", "--onefile", "--windowed", "--noupx", "--name", "RefocusTimer",
+            "--icon", str(assets / "images" / "refocus_timer.ico"),
             "--distpath", str(output),
             "--specpath", workspace,
             "--workpath", str(work / "work"),
@@ -75,14 +75,14 @@ def main() -> None:
             if item.name == "COPYING.txt":
                 command.extend(("--add-data", f"{pyinstaller.locate_file(item)}:licenses"))
                 break
-        subprocess.run([*command, str(project / "SnapTimer.pyw")], cwd=project, check=True)
+        subprocess.run([*command, str(project / "RefocusTimer.pyw")], cwd=project, check=True)
 
         if args.release:
             dist.mkdir(exist_ok=True)
             with TemporaryDirectory(dir=dist) as package_dir:
-                release_zip = Path(package_dir) / "SnapTimer-Windows.zip"
+                release_zip = Path(package_dir) / "RefocusTimer-Windows.zip"
                 with ZipFile(release_zip, "w", compression=ZIP_DEFLATED) as package:
-                    package.write(output / "SnapTimer.exe", "SnapTimer.exe")
+                    package.write(output / "RefocusTimer.exe", "RefocusTimer.exe")
                     package.write(project / "README.md", "README.md")
                     package.write(music_credits, "MUSIC-CREDITS.md")
                 release_zip.replace(dist / release_zip.name)

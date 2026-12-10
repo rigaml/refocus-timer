@@ -1,4 +1,4 @@
-"""SnapTimer desktop interface and coordination between the timer and Windows."""
+"""Refocus Timer desktop interface and coordination between the timer and Windows."""
 
 from dataclasses import replace
 from functools import partial
@@ -20,13 +20,13 @@ from .windows import (
     window_dpi, window_handle, window_monitor, work_area,
 )
 
-TITLE = "SnapTimer"
+TITLE = "Refocus Timer"
 IMAGES = ASSETS / "images"
 TRAY_ICONS = {
-    State.READY: IMAGES / "snaptimer.ico",
-    State.RUNNING: IMAGES / "snaptimer_run.ico",
-    State.PAUSED: IMAGES / "snaptimer_pause.ico",
-    State.FINISHED: IMAGES / "snaptimer_done.ico",
+    State.READY: IMAGES / "refocus_timer.ico",
+    State.RUNNING: IMAGES / "refocus_timer_run.ico",
+    State.PAUSED: IMAGES / "refocus_timer_pause.ico",
+    State.FINISHED: IMAGES / "refocus_timer_done.ico",
 }
 WEBSITE = "https://dan.hersam.com/software/snaptimer/"
 WINDOW_PADDING = 3
@@ -61,7 +61,7 @@ def place_window(widget_id: int, position: int, saved_x: int, saved_y: int) -> N
     move_window(widget_id, x, y)
 
 
-class SnapTimer:
+class RefocusTimer:
     def __init__(
         self, root: tk.Tk, settings: Settings, store: SettingsStore, *,
         start_immediately: bool = False,
@@ -98,7 +98,7 @@ class SnapTimer:
 
         root.withdraw()
         root.title(TITLE)
-        root.iconbitmap(default=str(IMAGES / "snaptimer.ico"))
+        root.iconbitmap(default=str(IMAGES / "refocus_timer.ico"))
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._build_window()
         self._render()
@@ -419,7 +419,7 @@ class SnapTimer:
             if self.sound.interval_alarm_playing():
                 return
         except RuntimeError as error:
-            messagebox.showerror("SnapTimer Alarm", str(error), parent=self.options or self.root)
+            messagebox.showerror("Refocus Timer Alarm", str(error), parent=self.options or self.root)
         if self.settings.auto_restart and self.timer.state is State.FINISHED:
             self._start(after_alarm=True)
             self._render()
@@ -443,7 +443,7 @@ class SnapTimer:
             else:
                 self._show_alarm(value)
         except (OSError, RuntimeError, ValueError) as error:
-            messagebox.showerror("SnapTimer Alarm", str(error), parent=parent)
+            messagebox.showerror("Refocus Timer Alarm", str(error), parent=parent)
 
     def _show_alarm(self, text: str) -> None:
         owner = self.options or self.root
@@ -455,7 +455,7 @@ class SnapTimer:
         dialog = tk.Toplevel(self.root)
         self.alarm = dialog
         dialog.withdraw()
-        dialog.title("SnapTimer — Done")
+        dialog.title("Refocus Timer — Done")
         dialog.attributes("-topmost", True)
         dialog.resizable(False, False)
         if owner.winfo_viewable() and self.root.state() == "normal":
@@ -494,7 +494,7 @@ class SnapTimer:
         try:
             self.sound.sync_music(self.timer.state, self.timer.stopwatch, self.settings.music_enabled)
         except SoundError as error:
-            messagebox.showerror("SnapTimer Music", str(error), parent=self.options or self.root)
+            messagebox.showerror("Refocus Timer Music", str(error), parent=self.options or self.root)
 
     def _schedule_click(self, _event) -> str:
         if self.settings.click_time:
@@ -564,7 +564,7 @@ class SnapTimer:
         self.tray.show_menu(
             self._time_text.get(),
             (
-                ("Show SnapTimer", self.show_window),
+                ("Show Refocus Timer", self.show_window),
                 (self._toggle_button.cget("text"), self.toggle), ("Reset", self.reset),
                 ("Options…", self.show_options), None,
                 ("About", self.show_about), ("Exit", self.close),
@@ -815,15 +815,15 @@ class SnapTimer:
             return
         self.show_window()
         visit = messagebox.askyesno(
-            "About SnapTimer",
-            "SnapTimer for Windows\nPython port of SnapTimer 0.2 by Dan Hersam.\n\nOpen the original project website?",
+            "About Refocus Timer",
+            "Refocus Timer for Windows\nPython port of SnapTimer 0.2 by Dan Hersam.\n\nOpen the original project website?",
             parent=self.root,
         )
         if visit:
             try:
                 open_target(WEBSITE)
             except OSError as error:
-                messagebox.showerror("About SnapTimer", str(error), parent=self.root)
+                messagebox.showerror("About Refocus Timer", str(error), parent=self.root)
 
     def save(self) -> None:
         self._accept_restart_fraction()

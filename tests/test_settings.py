@@ -3,10 +3,11 @@ from fractions import Fraction
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from snaptimer.settings import (
+from refocus_timer.settings import (
     ASSETS, NO_COLOR, POSITIONS, Position, Settings, SettingsStore, color_hex, color_value,
-    parse_restart_fraction,
+    parse_restart_fraction, settings_path,
 )
 
 
@@ -80,6 +81,28 @@ class SettingsTests(unittest.TestCase):
             custom.parent.mkdir()
             custom.write_bytes(b"override")
             self.assertEqual(store.resolve_file(str(relative)), custom)
+
+    def test_settings_path_keeps_existing_snaptimer_files_until_a_new_file_exists(self):
+        with TemporaryDirectory() as folder:
+            app_dir, profile = Path(folder) / "app", Path(folder) / "profile"
+            app_dir.mkdir()
+            with (
+                patch("refocus_timer.settings.APP_DIR", app_dir),
+                patch.dict("os.environ", {"LOCALAPPDATA": str(profile)}),
+            ):
+                current = profile / "RefocusTimer" / "refocus_timer.ini"
+                self.assertEqual(settings_path(None, False), current)
+                self.assertEqual(settings_path(None, True), app_dir / "refocus_timer.ini")
+                # Each file takes precedence over the ones created before it.
+                for path in (
+                    profile / "SnapTimer" / "snaptimer.ini", current,
+                    app_dir / "snaptimer.ini", app_dir / "refocus_timer.ini",
+                ):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
+                    self.assertEqual(settings_path(None, False), path)
+                    if path.parent == app_dir:
+                        self.assertEqual(settings_path(None, True), path)
 
     def test_lazarus_bgr_conversion_round_trip(self):
         self.assertEqual(color_hex(color_value("#316ad1"), ""), "#316ad1")

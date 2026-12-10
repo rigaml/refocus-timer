@@ -163,7 +163,7 @@ class Tray:
         self._next_registration = 0.0
         self.available = False
         self._instance = GetModuleHandle(None)
-        self._name = f"SnapTimer.Tray.{uuid4().hex}"
+        self._name = f"RefocusTimer.Tray.{uuid4().hex}"
         self._taskbar_created = RegisterMessage("TaskbarCreated")
         self._procedure = WNDPROC(self._window_proc)
         window_class = WindowClass(

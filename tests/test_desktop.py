@@ -11,22 +11,22 @@ import unittest
 from unittest.mock import patch
 
 
-@unittest.skipUnless(sys.platform == "win32" and os.environ.get("SNAPTIMER_GUI_TESTS") == "1",
-                     "set SNAPTIMER_GUI_TESTS=1 on an interactive Windows desktop")
+@unittest.skipUnless(sys.platform == "win32" and os.environ.get("REFOCUS_TIMER_GUI_TESTS") == "1",
+                     "set REFOCUS_TIMER_GUI_TESTS=1 on an interactive Windows desktop")
 class DesktopTests(unittest.TestCase):
     def setUp(self):
         import tkinter as tk
-        from snaptimer.app import SnapTimer
-        from snaptimer.settings import Settings, SettingsStore
-        from snaptimer.windows import enable_dpi_awareness
+        from refocus_timer.app import RefocusTimer
+        from refocus_timer.settings import Settings, SettingsStore
+        from refocus_timer.windows import enable_dpi_awareness
 
         enable_dpi_awareness()
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.store = SettingsStore(Path(folder.name) / "settings.ini")
-        self.pointer = self.enterContext(patch("snaptimer.app.pointer_over_window", return_value=False))
+        self.pointer = self.enterContext(patch("refocus_timer.app.pointer_over_window", return_value=False))
         self.root = tk.Tk()
-        self.app = SnapTimer(
+        self.app = RefocusTimer(
             self.root,
             Settings(
                 duration=1, seconds_mode=True, minimize_to_tray=True,
@@ -50,7 +50,7 @@ class DesktopTests(unittest.TestCase):
         self.fail("Expected desktop state was not reached")
 
     def test_small_window_keeps_the_clock_and_icon_controls_visible(self):
-        from snaptimer.timer import State
+        from refocus_timer.timer import State
 
         self.root.geometry("1x1")
         self.root.update()
@@ -151,7 +151,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertGreater(large, short)
 
     def test_elapsed_clock_is_smaller_and_tracks_time_while_paused(self):
-        from snaptimer.timer import State
+        from refocus_timer.timer import State
 
         elapsed = self.app._elapsed_display
         self.assertFalse(elapsed.winfo_ismapped())
@@ -196,7 +196,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app._elapsed_text.get(), "00:00:00")
 
     def test_elapsed_clock_turns_red_after_the_limit_and_counts_overruns(self):
-        from snaptimer.app import ELAPSED_WARNING_COLOR
+        from refocus_timer.app import ELAPSED_WARNING_COLOR
 
         self.app.show_options()
         self.app.options._values["show_elapsed"].set(True)
@@ -232,7 +232,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_minimum_width_keeps_a_draggable_caption_and_minimize_button(self):
         from ctypes import addressof, sizeof
-        from snaptimer.windows import SendMessage, TitleBarInfo, WM_GETTITLEBARINFOEX, window_bounds, window_handle
+        from refocus_timer.windows import SendMessage, TitleBarInfo, WM_GETTITLEBARINFOEX, window_bounds, window_handle
 
         for compact in (False, True):
             with self.subTest(compact=compact):
@@ -257,7 +257,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertTrue(info.states[3] & 0x1)  # The maximize button is unavailable.
 
     def test_command_menu_offers_every_window_command(self):
-        from snaptimer.timer import State
+        from refocus_timer.timer import State
 
         menu = self.app.command_menu()
         self.addCleanup(menu.destroy)
@@ -285,7 +285,7 @@ class DesktopTests(unittest.TestCase):
         default = font.nametofont("TkDefaultFont")
         before = -int(default.actual("size")) if int(default.actual("size")) < 0 else None
         size = (self.root.winfo_width(), self.root.winfo_height())
-        with patch("snaptimer.app.window_dpi", return_value=round(dpi * 1.5)):
+        with patch("refocus_timer.app.window_dpi", return_value=round(dpi * 1.5)):
             self.app._sync_dpi()
             self.root.update()
         self.assertEqual(self.app._dpi, round(dpi * 1.5))
@@ -300,19 +300,19 @@ class DesktopTests(unittest.TestCase):
         saved = self.store.load()
         self.assertAlmostEqual(saved.width, size[0] * dpi / self.app._base_dpi, delta=2)
         self.assertAlmostEqual(saved.height, size[1] * dpi / self.app._base_dpi, delta=2)
-        with patch("snaptimer.app.window_dpi", return_value=dpi):
+        with patch("refocus_timer.app.window_dpi", return_value=dpi):
             self.app._sync_dpi()
             self.root.update()
         self.assertAlmostEqual(self.root.winfo_width(), size[0], delta=2)
         self.assertAlmostEqual(self.root.winfo_height(), size[1], delta=2)
 
     def test_countdown_options_alarm_and_automatic_restart(self):
-        from snaptimer.timer import State
+        from refocus_timer.timer import State
 
         self.assertEqual(self.app._time_text.get(), "00:00:01")
         self.app.apply_settings(replace(self.app.settings, auto_restart=True))
         self.app.toggle()
-        self.assertTrue(self.root.title().endswith(" - SnapTimer"))
+        self.assertTrue(self.root.title().endswith(" - Refocus Timer"))
         self.app.show_options()
         self.assertIsNotNone(self.app.options)
         self.assertNotIn("font_size", self.app.options._values)
@@ -331,7 +331,7 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(self.store.load().auto_restart)
 
     def test_restart_dropdown_shortens_after_the_alarm_and_reset_restores_the_preset(self):
-        from snaptimer.timer import State
+        from refocus_timer.timer import State
 
         fraction = self.app._restart_fraction
         self.assertFalse(fraction.winfo_ismapped())
@@ -384,8 +384,8 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(fraction.winfo_ismapped())
 
     def test_tray_activation_and_compact_round_trip(self):
-        from snaptimer.timer import State
-        from snaptimer.windows import NIN_SELECT, WM_LBUTTONUP, WM_TRAY, PostMessage
+        from refocus_timer.timer import State
+        from refocus_timer.windows import NIN_SELECT, WM_LBUTTONUP, WM_TRAY, PostMessage
 
         tray = self.app.tray
         self.assertIsNotNone(tray)
@@ -403,11 +403,11 @@ class DesktopTests(unittest.TestCase):
         self.wait_for(lambda: self.root.state() == "normal")
         self.assertTrue(PostMessage(tray._window, WM_TRAY, 0, event))
         self.wait_for(lambda: self.app.timer.state is State.RUNNING)
-        self.assertTrue(tray.notify("SnapTimer test", "Test notification"))
+        self.assertTrue(tray.notify("Refocus Timer test", "Test notification"))
 
     def test_audio_and_settings_changes_keep_active_timer_running(self):
-        from snaptimer.soundtrack import TICKING_SOUND
-        from snaptimer.timer import State
+        from refocus_timer.soundtrack import TICKING_SOUND
+        from refocus_timer.timer import State
 
         self.app._entry_text.set("59")
         self.app.toggle()
@@ -421,9 +421,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app.timer.seconds, 59 * 60)
 
     def test_automatic_restart_lets_the_wav_finish_before_ticking_resumes(self):
-        from snaptimer.soundtrack import TICKING_SOUND
-        from snaptimer.settings import ASSETS
-        from snaptimer.timer import State
+        from refocus_timer.soundtrack import TICKING_SOUND
+        from refocus_timer.settings import ASSETS
+        from refocus_timer.timer import State
 
         wav = Path("sounds") / "alarm_03.wav"
         self.app.apply_settings(replace(
@@ -444,9 +444,9 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(self.app.sound.ticking_pending)
 
     def test_countdown_music_loops_and_follows_numbered_intervals(self):
-        from snaptimer.music import numbered_tracks
-        from snaptimer.settings import ASSETS
-        from snaptimer.timer import State
+        from refocus_timer.music import numbered_tracks
+        from refocus_timer.settings import ASSETS
+        from refocus_timer.timer import State
 
         folder = self.store.path.parent / "music"
         folder.mkdir()
@@ -487,8 +487,8 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app.timer.state, State.RUNNING)
 
     def test_music_waits_for_the_full_wav_alarm_before_the_next_interval(self):
-        from snaptimer.settings import ASSETS
-        from snaptimer.timer import State
+        from refocus_timer.settings import ASSETS
+        from refocus_timer.timer import State
 
         first = ASSETS / "sounds" / "siren.wav"
         second = ASSETS / "sounds" / "teapot.wav"

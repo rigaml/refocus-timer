@@ -1,4 +1,4 @@
-# SnapTimer background music credits
+# Refocus Timer background music credits
 
 These recordings may be copied, edited, and redistributed, including commercially, under the licenses below. Keep this file with the tracks when you share them to preserve the required CC BY 4.0 credits. The Windows release uses the same filenames with a `.wav` extension.
 
