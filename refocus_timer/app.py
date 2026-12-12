@@ -92,8 +92,11 @@ class RefocusTimer:
         self._elapsed_warning = False
         self._entry_text = tk.StringVar(root, str(settings.duration))
         # Tk sizes everything for the DPI it starts with. Sizes are saved in those units and
-        # scaled to the DPI of the monitor the window is on.
-        self._base_dpi = self._dpi = root.winfo_fpixels("1i")
+        # scaled to the DPI of the monitor the window is on. Tk can report a fractional DPI,
+        # such as 120.12 for 120, which would rescale everything slightly on startup, so use
+        # the whole-number DPI that Windows reports.
+        self._base_dpi = self._dpi = round(root.winfo_fpixels("1i"))
+        root.tk.call("tk", "scaling", self._base_dpi / 72)
         self._base_font_pixels = {name: self._font_pixels(name) for name in font.names(root)}
 
         root.withdraw()

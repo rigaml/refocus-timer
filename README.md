@@ -74,6 +74,10 @@ Countdown recording credits and licenses are listed in `MUSIC-CREDITS.md` in the
 
 ## Changelog
 
+### 2026-12-12
+
+- Fixed the saved window size growing by a pixel on monitors where Tk reports a fractional display scale.
+
 ### 2026-12-10
 
 - Renamed the app from SnapTimer to Refocus Timer, including the executable, Python package, and settings file. Existing SnapTimer settings remain in use.
