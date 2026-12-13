@@ -28,7 +28,7 @@ TRAY_ICONS = {
     State.PAUSED: IMAGES / "refocus_timer_pause.ico",
     State.FINISHED: IMAGES / "refocus_timer_done.ico",
 }
-WEBSITE = "https://dan.hersam.com/software/snaptimer/"
+WEBSITE = "https://github.com/rigaml/refocus-timer"
 WINDOW_PADDING = 3
 CLOCK_PADDING = 2
 DEFAULT_CLOCK_POINTS = 38
@@ -819,7 +819,7 @@ class RefocusTimer:
         self.show_window()
         visit = messagebox.askyesno(
             "About Refocus Timer",
-            "Refocus Timer for Windows\nPython port of SnapTimer 0.2 by Dan Hersam.\n\nOpen the original project website?",
+            "Refocus Timer for Windows\nPython port of SnapTimer 0.2 by Dan Hersam.\n\nOpen the project?",
             parent=self.root,
         )
         if visit:
@@ -855,4 +855,3 @@ class RefocusTimer:
         if self.tray:
             self.tray.close()
         self.root.destroy()
-
