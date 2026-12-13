@@ -19,7 +19,7 @@ class TaskListTests(unittest.TestCase):
             self.assertEqual(tasks.load(), DEFAULT_TASKS)
             self.assertTrue(tasks.path.read_bytes().startswith(b"\xef\xbb\xbfTask\r\nJOBS"))
             tasks.path.write_text(
-                "Task\n Reading \n\n<empty>\nreading\n\"Call, Mum\"\nÉcole\n", encoding="utf-8-sig",
+                "Task\n Reading \n\n<empty>\nBREAK\nreading\n\"Call, Mum\"\nÉcole\n", encoding="utf-8-sig",
             )
             self.assertEqual(tasks.load(), ("Reading", "Call, Mum", "École"))
 

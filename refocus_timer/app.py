@@ -13,7 +13,7 @@ from .music import numbered_tracks
 from .options import DISPLAY_BACKGROUND, DISPLAY_FOREGROUND, Options, font_attributes
 from .settings import ASSETS, Position, Settings, SettingsStore, color_hex
 from .soundtrack import SoundError, Soundtrack
-from .tasks import EMPTY_TASK, TASKS_FILE, Session, SessionLog, TaskList, worth_keeping
+from .tasks import BREAK_TASK, EMPTY_TASK, TASKS_FILE, Session, SessionLog, TaskList, worth_keeping
 from .timer import MAX_DURATION, State, Timer, format_time
 from .windows import (
     GetDoubleClickTime, SetForegroundWindow, Tray, cursor_position, disable_maximize_button,
@@ -35,6 +35,7 @@ CLOCK_PADDING = 2
 DEFAULT_CLOCK_POINTS = 38
 MIN_CLOCK_PIXELS = 12
 ELAPSED_WARNING_COLOR = "#ff0000"
+BREAK_COLOR = "#4fc3f7"  # The clock while a break is timed
 SNAPSHOT_SECONDS = 30  # How often a running session is saved for recovery after a crash
 PLACEHOLDER = "First tiny step…"
 # Font sizes beside the clock, in fifths of the clock size. The two lines together are about
@@ -104,11 +105,15 @@ class RefocusTimer:
         self._monotonic = monotonic
         self._task_text = tk.StringVar(root, settings.last_task if settings.show_tasks and settings.last_task else EMPTY_TASK)
         self._comment_text = tk.StringVar(root)
+        self._since_break_text = tk.StringVar(root)
+        self.on_break = False
+        self._break_color_shown = False
         self.log.recover(settings.min_record_minutes)
         try:
             self.log.append()  # Add records an earlier write could not.
         except OSError:
             pass
+        self._last_break_end, self._day_start = self._todays_breaks()
         # Tk sizes everything for the DPI it starts with. Sizes are saved in those units and
         # scaled to the DPI of the monitor the window is on. Tk can report a fractional DPI,
         # such as 120.12 for 120, which would rescale everything slightly on startup, so use
@@ -190,12 +195,16 @@ class RefocusTimer:
         self._buttons = ttk.Frame(self._controls)
         self._buttons.pack(anchor="e")
         self._sync_task_line()
+        self._since_break = ttk.Label(self._buttons, textvariable=self._since_break_text)
+        self._since_break.pack(side="left", padx=(0, 6))
         validation = (self.root.register(self._valid_keystroke), "%P")
         self.entry = ttk.Spinbox(
             self._buttons, from_=0, to=MAX_DURATION, increment=5, width=5,
             textvariable=self._entry_text, validate="key", validatecommand=validation,
         )
         self.entry.pack(side="left", padx=(0, 3))
+        self._break_button = ttk.Button(self._buttons, text="Break", width=9, command=self.take_break)
+        self._break_button.pack(side="left", padx=(0, 3))
         self._control_images = {
             name: tk.PhotoImage(master=self.root, file=IMAGES / f"control_{icon}.png")
             for name, icon in (("Start", "play"), ("Pause", "pause"), ("Reset", "stop"))
@@ -283,6 +292,55 @@ class RefocusTimer:
         task = self._task_text.get()
         return "" if task == EMPTY_TASK or not self.settings.show_tasks else task
 
+    @property
+    def _session_task(self) -> str:
+        return BREAK_TASK if self.on_break else self.current_task
+
+    def _todays_breaks(self) -> tuple[datetime | None, datetime | None]:
+        """When today's last recorded break ended and today's first session started."""
+        today = self._now().date()
+        try:
+            records = [record for record in self.log.records() if record.end.date() == today]
+        except (OSError, UnicodeError, ValueError):
+            return None, None
+        breaks = [record.end for record in records if record.task == BREAK_TASK]
+        starts = [record.start for record in records if record.task != BREAK_TASK]
+        return max(breaks, default=None), min(starts, default=None)
+
+    def take_break(self) -> None:
+        """Start a break, ending the session being timed, or end the break."""
+        if self.options or self.alarm or self._closing:
+            return
+        if self.on_break:
+            self._end_break()
+        else:
+            self.sound.stop_all()
+            self.timer.reset()
+            self._render()  # Ends and records the work session.
+            self.on_break = True
+            self.session = Session(self._now(), self._monotonic())
+            self._save_snapshot()
+        self._render(force=True)
+
+    def _end_break(self) -> None:
+        if self.on_break:
+            self._end_session()
+            self.on_break = False
+            self._last_break_end = self._now()
+
+    def _since_break_label(self) -> str:
+        if self.on_break:
+            return "On break"
+        today = self._now().date()
+        since = next(
+            (moment for moment in (self._last_break_end, self._day_start) if moment and moment.date() == today),
+            None,
+        )
+        if since is None:
+            return ""
+        seconds = max(0, int((self._now() - since).total_seconds()))
+        return f"Since break {format_time(seconds, hide_seconds=True)}"
+
     def _follow_session(self) -> None:
         """Start, pause, resume, or end the timed session to follow the timer."""
         state = self.timer.state
@@ -295,6 +353,8 @@ class RefocusTimer:
         if state is State.RUNNING:
             if self.session is None:
                 self.session = Session(self._now(), self._monotonic())
+                if self._day_start is None or self._day_start.date() != self._now().date():
+                    self._day_start = self._now()
             else:
                 self.session.resume(self._monotonic())
         elif self.session is not None:
@@ -305,7 +365,8 @@ class RefocusTimer:
         if self.session is not None:
             self._snapshot_time = self._monotonic()
             self.log.save_active(self.session.snapshot(
-                self._now(), self._snapshot_time, self.current_task, self._comment_text.get(),
+                self._now(), self._snapshot_time, self._session_task,
+                "" if self.on_break else self._comment_text.get(),
             ))
 
     def _end_session(self) -> None:
@@ -313,7 +374,9 @@ class RefocusTimer:
         session, self.session = self.session, None
         if session is None:
             return
-        record = session.record(self._now(), self._monotonic(), self.current_task, self._comment_text.get())
+        record = session.record(
+            self._now(), self._monotonic(), self._session_task, "" if self.on_break else self._comment_text.get(),
+        )
         self.log.save_active(None)
         if not worth_keeping(record, self.settings.min_record_minutes):
             return
@@ -334,6 +397,7 @@ class RefocusTimer:
             ("<Control-Return>", self.toggle), ("<Control-r>", self.reset),
             ("<Control-q>", self.close), ("<Control-s>", self.save),
             ("<Control-t>", self.show_options), ("<Control-m>", self.toggle_compact),
+            ("<Control-b>", self.take_break),
             ("<Escape>", self.close),
         ):
             self.root.bind(shortcut, partial(self._key_action, action))
@@ -407,6 +471,7 @@ class RefocusTimer:
             self.sound.stop_sound()
             self._sync_music()
         elif self._accept_entry():
+            self._end_break()  # Starting a task ends the break.
             self._start()
         self._render()
 
@@ -426,9 +491,10 @@ class RefocusTimer:
     def reset(self) -> None:
         if self.options or self.alarm or not self._accept_entry():
             return
+        self._end_break()
         self.sound.stop_all()
         self.timer.reset()
-        self._render()
+        self._render(force=True)
 
     def _tick(self) -> None:
         # Tk has no events for these, so poll: tray clicks queued by the native window,
@@ -458,7 +524,13 @@ class RefocusTimer:
     def _render(self, *, force=False) -> None:
         self._follow_session()
         state = self.timer.state
-        time_text = format_time(self.timer.seconds, self.settings.hide_seconds)
+        seconds = int(self.session.active(self._monotonic())) if self.on_break else self.timer.seconds
+        time_text = format_time(seconds, self.settings.hide_seconds)
+        since_break = self._since_break_label()
+        if since_break != self._since_break_text.get():
+            self._since_break_text.set(since_break)
+        if force or self.on_break != self._break_color_shown:
+            self._show_break(self.on_break)
         clock_width_changed = len(time_text) != len(self._time_text.get())
         if self.settings.show_elapsed:
             session_seconds = self.timer.session_seconds
@@ -473,9 +545,11 @@ class RefocusTimer:
             self._show_elapsed_warning(session_seconds > self.settings.elapsed_limit * 60)
         if state is State.RUNNING:
             caption = f"{time_text} - {TITLE}"
+        elif self.on_break:
+            caption = f"Break {time_text} - {TITLE}"
         else:
             caption = TITLE
-        appearance = (state, time_text)
+        appearance = (state, time_text, self.on_break)
         if force or appearance != self._last_display:
             self._last_display = appearance
             button = "Pause" if state is State.RUNNING else "Start"
@@ -485,7 +559,14 @@ class RefocusTimer:
         if clock_width_changed:
             self._fit_clock()
         if self.tray:
-            self.tray.update(state, time_text if state is State.RUNNING else TITLE)
+            self.tray.update(state, caption.removesuffix(f" - {TITLE}"))
+
+    def _show_break(self, on_break: bool) -> None:
+        """Color the clock and relabel the Break button while a break is timed."""
+        self._break_color_shown = on_break
+        color = BREAK_COLOR if on_break else color_hex(self.settings.font_color, DISPLAY_FOREGROUND)
+        self._display.configure(foreground=color)
+        self._break_button.configure(text="End break" if on_break else "Break")
 
     def _finish(self) -> None:
         self.sound.stop_sound()
@@ -608,6 +689,7 @@ class RefocusTimer:
         for item in (
             (self._toggle_button.cget("text"), self.toggle, "Enter"),
             ("Reset", self.reset, "Ctrl+R"),
+            ("End break" if self.on_break else "Take a break", self.take_break, "Ctrl+B"),
             None,
             ("Show controls" if self.compact else "Compact mode", self.toggle_compact, "Ctrl+M"),
             ("Options…", self.show_options, "Ctrl+T"),
@@ -650,6 +732,7 @@ class RefocusTimer:
             (
                 ("Show Refocus Timer", self.show_window),
                 (self._toggle_button.cget("text"), self.toggle), ("Reset", self.reset),
+                ("End break" if self.on_break else "Take a break", self.take_break),
                 ("Options…", self.show_options), None,
                 ("About", self.show_about), ("Exit", self.close),
             ),
@@ -726,7 +809,7 @@ class RefocusTimer:
         self._clock_measurements.clear()
         bg = color_hex(settings.background_color, DISPLAY_BACKGROUND)
         fg = color_hex(settings.font_color, DISPLAY_FOREGROUND)
-        self._display.configure(background=bg, foreground=fg)
+        self._display.configure(background=bg, foreground=BREAK_COLOR if self.on_break else fg)
         for widget in (self._elapsed_column, self._elapsed_display, self._overrun_display):
             widget.configure(background=bg)
         self._show_elapsed_warning(self._elapsed_warning, force=True)

@@ -59,8 +59,11 @@ class DesktopTests(unittest.TestCase):
         display = self.app._display
         self.assertGreaterEqual(display.winfo_width(), display.winfo_reqwidth())
         self.assertGreaterEqual(display.winfo_height(), display.winfo_reqheight())
-        entry, toggle, reset, menu = self.app._buttons.pack_slaves()
+        since_break, entry, break_button, toggle, reset, menu = self.app._buttons.pack_slaves()
+        self.assertIs(since_break, self.app._since_break)
         self.assertIs(entry, self.app.entry)
+        self.assertIs(break_button, self.app._break_button)
+        self.assertTrue(break_button.winfo_ismapped())
         self.assertIs(menu, self.app._menu_button)
         for button in (toggle, reset):
             self.assertEqual(str(button.cget("compound")), "none")
@@ -267,7 +270,7 @@ class DesktopTests(unittest.TestCase):
             if menu.type(index) == "command"
         ]
         self.assertEqual(
-            labels, ["Start", "Reset", "Compact mode", "Options…", "Save settings", "About", "Exit"],
+            labels, ["Start", "Reset", "Take a break", "Compact mode", "Options…", "Save settings", "About", "Exit"],
         )
         menu.invoke(0)
         self.assertEqual(self.app.timer.state, State.RUNNING)
@@ -334,7 +337,7 @@ class DesktopTests(unittest.TestCase):
     def test_restart_fraction_option_shortens_after_the_alarm_and_reset_restores_the_preset(self):
         from refocus_timer.timer import State
 
-        self.assertEqual(len(self.app._buttons.pack_slaves()), 4)
+        self.assertEqual(len(self.app._buttons.pack_slaves()), 6)
         self.app.show_options()
         options = self.app.options
         fraction = options._restart_fraction_box
@@ -458,6 +461,68 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual([r.comment for r in self.app.log.records()], ["outline", "review"])
         self.assertFalse(self.app.log.active_path.exists())
         self.assertEqual(self.store.load().last_task, "STUDY")
+
+    def test_breaks_count_up_are_recorded_and_reset_the_time_since_the_last_break(self):
+        from datetime import datetime, timedelta
+        from refocus_timer.app import BREAK_COLOR
+        from refocus_timer.tasks import BREAK_TASK
+        from refocus_timer.timer import State
+
+        clock = {"wall": datetime(2026, 12, 13, 9, 0), "mono": 0.0}
+        self.app._now = lambda: clock["wall"]
+        self.app._monotonic = lambda: clock["mono"]
+
+        def advance(seconds):
+            clock["wall"] += timedelta(seconds=seconds)
+            clock["mono"] += seconds
+            self.app._render()
+
+        self.app._render()
+        self.assertEqual(self.app._since_break_text.get(), "")
+        self.app._entry_text.set("0")
+        self.app._task_text.set("WORK")
+        self.app._comment_text.set("report")
+        self.app.toggle()
+        advance(50 * 60)
+        self.assertEqual(self.app._since_break_text.get(), "Since break 00:50")
+
+        # A break ends the work session, then counts up in the break color.
+        self.app.take_break()
+        self.assertTrue(self.app.on_break)
+        self.assertEqual(self.app.timer.state, State.READY)
+        self.assertEqual(self.app._break_button.cget("text"), "End break")
+        self.assertEqual(str(self.app._display.cget("foreground")), BREAK_COLOR)
+        self.assertEqual(self.app._since_break_text.get(), "On break")
+        advance(7 * 60 + 5)
+        self.assertEqual(self.app._time_text.get(), "00:07:05")
+        self.assertTrue(self.root.title().startswith("Break 00:07:05"))
+        self.assertEqual([r.task for r in self.app.log.records()], ["WORK"])
+
+        # Starting the timer ends the break and records it.
+        self.app.toggle()
+        self.assertFalse(self.app.on_break)
+        self.assertEqual(self.app.timer.state, State.RUNNING)
+        self.assertEqual(self.app._break_button.cget("text"), "Break")
+        work, rest = self.app.log.records()
+        self.assertEqual((rest.task, rest.comment, rest.active, rest.total), (BREAK_TASK, "", 425, 425))
+        advance(20 * 60)
+        self.assertEqual(self.app._since_break_text.get(), "Since break 00:20")
+
+        # Ending a break with its button leaves the timer ready.
+        self.app.take_break()
+        advance(120)
+        self.app.take_break()
+        self.assertFalse(self.app.on_break)
+        self.assertEqual(self.app.timer.state, State.READY)
+        self.assertEqual(self.app._since_break_text.get(), "Since break 00:00")
+        self.assertEqual([r.task for r in self.app.log.records()], ["WORK", BREAK_TASK, "WORK", BREAK_TASK])
+
+        # Today's last break is found again at launch. Yesterday's breaks are not.
+        self.assertEqual(self.app._todays_breaks(), (clock["wall"], datetime(2026, 12, 13, 9, 0)))
+        clock["wall"] += timedelta(days=1)
+        self.assertEqual(self.app._todays_breaks(), (None, None))
+        self.app._render()
+        self.assertEqual(self.app._since_break_text.get(), "")
 
     def test_hiding_the_task_line_selects_empty_and_keeps_the_clock_size(self):
         from refocus_timer.tasks import EMPTY_TASK

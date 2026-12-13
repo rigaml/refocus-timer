@@ -20,6 +20,7 @@ UNSAVED_FILE = "sessions-unsaved.csv"
 ACTIVE_FILE = "session-in-progress.json"
 
 EMPTY_TASK = "<empty>"
+BREAK_TASK = "BREAK"  # Recorded for breaks. Not offered in the task list.
 DEFAULT_TASKS = ("JOBS", "WORK", "STUDY", "PROJECT", "SELF", "FAMILY")
 TASK_HEADER = "Task"
 COLUMNS = ("Start", "End", "Total", "Active", "Task", "Comment", "Pauses", "Estimate")
@@ -87,7 +88,7 @@ def parse_tasks(rows: list[list[str]]) -> tuple[str, ...]:
     tasks = {}
     for index, row in enumerate(rows):
         name = row[0].strip() if row else ""
-        if not name or name == EMPTY_TASK or (index == 0 and name.casefold() == TASK_HEADER.casefold()):
+        if not name or name in (EMPTY_TASK, BREAK_TASK) or (index == 0 and name.casefold() == TASK_HEADER.casefold()):
             continue
         tasks.setdefault(name.casefold(), name)
     return tuple(tasks.values())
