@@ -9,9 +9,7 @@ from tkinter import font, messagebox, ttk
 from .alerts import open_file, open_target
 from .music import numbered_tracks
 from .options import DISPLAY_BACKGROUND, DISPLAY_FOREGROUND, Options, font_attributes
-from .settings import (
-    ASSETS, RESTART_FRACTIONS, Position, Settings, SettingsStore, color_hex, parse_restart_fraction,
-)
+from .settings import ASSETS, Position, Settings, SettingsStore, color_hex
 from .soundtrack import SoundError, Soundtrack
 from .timer import MAX_DURATION, State, Timer, format_time
 from .windows import (
@@ -71,6 +69,7 @@ class RefocusTimer:
         self.store = store
         self.timer = Timer(settings.duration * settings.unit_seconds)
         self.sound = Soundtrack(numbered_tracks(ASSETS / "music"))
+        self.sound.set_music_volume(settings.music_volume)
         self.options = None
         self.alarm = None
         self.tray = None
@@ -174,14 +173,6 @@ class RefocusTimer:
             textvariable=self._entry_text, validate="key", validatecommand=validation,
         )
         self.entry.pack(side="left", padx=(0, 3))
-        self._restart_fraction = ttk.Combobox(
-            self._controls, values=RESTART_FRACTIONS, width=6,
-        )
-        self._restart_fraction.bind("<<ComboboxSelected>>", self._restart_fraction_changed)
-        self._restart_fraction.bind("<FocusOut>", self._restart_fraction_changed)
-        self._restart_fraction.bind("<Return>", self._restart_fraction_entered)
-        self._restart_fraction.bind("<KP_Enter>", self._restart_fraction_entered)
-        self._restart_fraction.bind("<Control-Return>", partial(self._key_action, self.toggle))
         self._control_images = {
             name: tk.PhotoImage(master=self.root, file=IMAGES / f"control_{icon}.png")
             for name, icon in (("Start", "play"), ("Pause", "pause"), ("Reset", "stop"))
@@ -200,7 +191,6 @@ class RefocusTimer:
             self._controls, text="⋯", width=2, style="Toolbutton", command=self._show_menu_below_button,
         )
         self._menu_button.pack(side="left")
-        self._sync_restart_control()
 
         for display in (self._display, self._elapsed_column, self._elapsed_display, self._overrun_display):
             display.bind("<Button-1>", self._schedule_click)
@@ -254,50 +244,6 @@ class RefocusTimer:
         if value != self._duration:
             self._set_preset(value)
 
-    def _sync_restart_control(self) -> None:
-        self._restart_fraction.set(self.settings.restart_fraction)
-        self._restart_fraction.state(("!invalid",))
-        if self.settings.auto_restart:
-            self._restart_fraction.pack(side="left", before=self._toggle_button, padx=(0, 3))
-        else:
-            self._restart_fraction.pack_forget()
-
-    def _accept_restart_fraction(self, *, report: bool = False) -> bool:
-        if not self.settings.auto_restart:
-            return True
-        value = self._restart_fraction.get().strip()
-        try:
-            parse_restart_fraction(value)
-        except ValueError as error:
-            self._restart_fraction.state(("invalid",))
-            if report:
-                self.show_window()
-                messagebox.showerror(TITLE, str(error), parent=self.root)
-                if not self.compact:
-                    self._restart_fraction.focus_set()
-                    self._restart_fraction.selection_range(0, "end")
-            return False
-        self._restart_fraction.state(("!invalid",))
-        if value != self.settings.restart_fraction:
-            self.settings = replace(self.settings, restart_fraction=value)
-        return True
-
-    def _commit_restart_fraction(self, *, report: bool = False) -> bool:
-        previous = self.settings.restart_fraction
-        if not self._accept_restart_fraction(report=report):
-            return False
-        if self.settings.auto_save and self.settings.restart_fraction != previous:
-            self.save()
-        return True
-
-    def _restart_fraction_changed(self, _event) -> None:
-        if not self._closing:
-            self._commit_restart_fraction()
-
-    def _restart_fraction_entered(self, _event) -> str:
-        self._commit_restart_fraction(report=True)
-        return "break"
-
     def _set_preset(self, duration: int) -> None:
         self._duration = duration
         self.timer.preset = duration * self.settings.unit_seconds
@@ -330,7 +276,7 @@ class RefocusTimer:
             self.timer.pause()
             self.sound.stop_sound()
             self._sync_music()
-        elif self._accept_entry() and self._commit_restart_fraction(report=True):
+        elif self._accept_entry():
             self._start()
         self._render()
 
@@ -789,7 +735,7 @@ class RefocusTimer:
             self.show_window()
             self.options = Options(
                 self.root, self.settings, self.store, self.apply_settings,
-                self._preview, self._options_closed,
+                self._preview, self._options_closed, self.sound.set_music_volume,
             )
             self.options.show()
 
@@ -803,7 +749,7 @@ class RefocusTimer:
     def apply_settings(self, settings: Settings) -> None:
         changed_units = settings.seconds_mode != self.settings.seconds_mode
         self.settings = settings
-        self._sync_restart_control()
+        self.sound.set_music_volume(settings.music_volume)
         if changed_units:
             self._set_preset(self._duration)
         self._render(force=True)
@@ -829,7 +775,6 @@ class RefocusTimer:
                 messagebox.showerror("About Refocus Timer", str(error), parent=self.root)
 
     def save(self) -> None:
-        self._accept_restart_fraction()
         self._remember_position()
         x, y = self._window_position
         width, height = self.settings.width, self.settings.height

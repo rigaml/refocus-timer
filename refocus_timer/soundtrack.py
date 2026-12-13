@@ -29,7 +29,7 @@ class Soundtrack:
     ):
         self.tracks = tuple(tracks)
         self.audio = audio or Audio()
-        self.music = music or MediaPlayer()
+        self.music = music or MediaPlayer(adjustable=True)
         self.interval_alarm = interval_alarm or MediaPlayer()
         self.ticking_pending = False
         self._track_index = 0
@@ -56,6 +56,9 @@ class Soundtrack:
         self.stop_sound()
         self.music.close()
         self.interval_alarm.close()
+
+    def set_music_volume(self, percent: int) -> None:
+        self.music.set_volume(percent)
 
     def sync_ticking(self, running: bool, enabled: bool) -> None:
         """Start or stop ticking. Raise OSError or RuntimeError if it cannot play."""

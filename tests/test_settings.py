@@ -22,7 +22,7 @@ class SettingsTests(unittest.TestCase):
                 auto_restart=True, restart_fraction="0.91", loop_audio=True, ticking=True, auto_save=False,
                 seconds_mode=True, message="100% prêt", message_enabled=False,
                 tray_message="⏰", tray_message_enabled=True, audio_file=r".\a.wav",
-                audio_file_enabled=True, music_enabled=True, run_app=r"C:\A B\test.exe", run_app_enabled=True,
+                audio_file_enabled=True, music_enabled=True, music_volume=35, run_app=r"C:\A B\test.exe", run_app_enabled=True,
                 width=531, height=286, x=-350, y=84, position=1,
                 font_name="Arial", font_charset=1, font_size=30, font_style=11,
                 font_color=12345, background_color=54321,
@@ -37,7 +37,7 @@ class SettingsTests(unittest.TestCase):
             path.write_bytes(
                 b"[main]\r\nMinutes=9000\r\nElapsedLimit=0\r\nSecondsMode=1\r\nAutoStart=bad\r\nShowElapsed=0\r\n"
                 b"[Placement]\r\nWinPosition=777\r\nWinLeft=-1500\r\n"
-                b"[Fonts]\r\nColor=8388608\r\n[Other]\r\nKeep=1\r\n"
+                b"[Alarms]\r\nMusicVolume=250\r\n[Fonts]\r\nColor=8388608\r\n[Other]\r\nKeep=1\r\n"
             )
             store = SettingsStore(path)
             settings = store.load()
@@ -49,6 +49,7 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(settings.restart_fraction, "None")
             self.assertEqual(settings.x, -1500)
             self.assertEqual(settings.position, 5)
+            self.assertEqual(settings.music_volume, 100)
             self.assertEqual(color_hex(settings.font_color, "black"), "#000080")
             store.save(replace(settings, duration=42))
             self.assertIn("[Other]\nKeep=1", path.read_text(encoding="utf-8"))

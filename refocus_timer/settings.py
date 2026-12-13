@@ -66,6 +66,7 @@ class Settings:
     audio_file: str = r"sounds\alarm_03.wav"
     audio_file_enabled: bool = True
     music_enabled: bool = True
+    music_volume: int = 100  # Percent of full volume. Alarms always play at full volume.
     run_app: str = ""
     run_app_enabled: bool = False
 
@@ -110,7 +111,7 @@ INI_KEYS = {
         "message": "Message", "message_enabled": "MessageEnabled",
         "tray_message": "TrayMessage", "tray_message_enabled": "TrayMessageEnabled",
         "audio_file": "AudioFile", "audio_file_enabled": "AudioFileEnabled",
-        "music_enabled": "MusicEnabled",
+        "music_enabled": "MusicEnabled", "music_volume": "MusicVolume",
         "run_app": "RunApp", "run_app_enabled": "RunAppEnabled",
     },
     "Placement": {
@@ -220,6 +221,7 @@ class SettingsStore:
             "duration": (0, MAX_DURATION), "elapsed_limit": (1, MAX_DURATION), "position": (int(min(Position)), int(max(Position))),
             "width": (0, 32767), "height": (0, 32767), "font_size": (8, 96),
             "font_style": (0, 15), "x": (-32768, 32767), "y": (-32768, 32767),
+            "music_volume": (0, 100),
         }
         for field, (low, high) in limits.items():
             value = values.get(field, getattr(defaults, field))

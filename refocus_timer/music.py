@@ -18,8 +18,12 @@ def numbered_tracks(folder: Path) -> tuple[Path, ...]:
 
 
 class MediaPlayer:
-    def __init__(self) -> None:
+    def __init__(self, *, adjustable: bool = False) -> None:
+        """Create a player. An adjustable one opens every file with the DirectShow device,
+        which is the one that supports volume, and plays at the volume set_volume gives."""
         self.path: Path | None = None
+        self.volume = 100
+        self._adjustable = adjustable
         self._alias = f"refocustimer{uuid4().hex}"
 
     @staticmethod
@@ -41,9 +45,11 @@ class MediaPlayer:
             self.close()
             if not path.is_file():
                 raise FileNotFoundError(path)
-            device = "waveaudio" if path.suffix.lower() in (".wav", ".wave") else "mpegvideo"
+            wave = path.suffix.lower() in (".wav", ".wave")
+            device = "waveaudio" if wave and not self._adjustable else "mpegvideo"
             self._command(f'open "{path.resolve()}" type {device} alias {self._alias}')
             self.path = path
+            self._apply_volume()
         else:
             mode = self.mode
             if mode == "paused":
@@ -52,6 +58,18 @@ class MediaPlayer:
             if mode != "stopped":
                 return
         self._command(f"play {self._alias} from 0")
+
+    def set_volume(self, percent: int) -> None:
+        self.volume = min(100, max(0, percent))
+        self._apply_volume()
+
+    def _apply_volume(self) -> None:
+        if not self._adjustable or self.path is None:
+            return
+        try:
+            self._command(f"setaudio {self._alias} volume to {self.volume * 10}")
+        except RuntimeError:
+            pass  # Play at the device's volume rather than not at all.
 
     def pause(self) -> None:
         if self.mode == "playing":

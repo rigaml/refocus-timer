@@ -330,41 +330,38 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app._time_text.get(), "00:00:01")
         self.assertTrue(self.store.load().auto_restart)
 
-    def test_restart_dropdown_shortens_after_the_alarm_and_reset_restores_the_preset(self):
+    def test_restart_fraction_option_shortens_after_the_alarm_and_reset_restores_the_preset(self):
         from refocus_timer.timer import State
 
-        fraction = self.app._restart_fraction
-        self.assertFalse(fraction.winfo_ismapped())
+        self.assertEqual(len(self.app._controls.pack_slaves()), 4)
         self.app.show_options()
-        self.app.options._values["auto_restart"].set(True)
-        self.app.options._values["seconds_mode"].set(False)
-        self.app.options._accept()
-        self.root.update()
-        self.assertTrue(fraction.winfo_ismapped())
-        self.assertEqual(self.app._controls.pack_slaves()[:2], [self.app.entry, fraction])
+        options = self.app.options
+        fraction = options._restart_fraction_box
+        self.assertTrue(fraction.instate(("disabled",)))
+        options._values["auto_restart"].set(True)
+        options._values["seconds_mode"].set(False)
+        self.assertFalse(fraction.instate(("disabled",)))
         self.assertEqual(tuple(fraction.cget("values")), ("None", "1/2", "1/3", "1/4", "1/5"))
-        self.assertFalse(fraction.instate(("readonly",)))
-        fraction.focus_force()
-        self.root.update()
-        fraction.delete(0, "end")
-        fraction.insert(0, "0.91")
-        fraction.event_generate("<Return>")
+        options._restart_fraction.set("1.5")
+        with patch("refocus_timer.options.messagebox.showerror") as error:
+            options._accept()
+        error.assert_called_once()
+        self.assertIs(self.app.options, options)
+        options._restart_fraction.set(" 0.91 ")
+        options._accept()
+        self.assertIsNone(self.app.options)
         self.assertEqual(self.store.load().restart_fraction, "0.91")
-        self.assertEqual(self.app.timer.state, State.READY)
-        fraction.current(1)
-        fraction.event_generate("<<ComboboxSelected>>")
+        self.app.show_options()
+        self.app.options._restart_fraction.set("1/2")
+        self.app.options._accept()
         self.assertEqual(self.store.load().restart_fraction, "1/2")
+        self.assertEqual(self.app.timer.state, State.READY)
 
         now = 0
         self.app._entry_text.set("16")
         self.app.timer._clock = lambda: now
         self.app.toggle()
         self.assertEqual(self.app._time_text.get(), "00:16:00")
-        self.root.focus_force()
-        self.root.tk.call("ttk::combobox::Post", fraction)
-        self.root.update()
-        self.assertTrue(self.root.tk.call("grab", "current", self.root))
-        self.app._update_compact_mode()
         now = 960
         self.wait_for(lambda: self.app.alarm is not None)
         self.assertEqual(self.app.timer.state, State.FINISHED)
@@ -379,9 +376,20 @@ class DesktopTests(unittest.TestCase):
         self.app.reset()
         self.assertEqual(self.app.timer.state, State.READY)
         self.assertEqual(self.app._time_text.get(), "00:16:00")
-        self.app.apply_settings(replace(self.app.settings, auto_restart=False))
-        self.root.update()
-        self.assertFalse(fraction.winfo_ismapped())
+
+    def test_music_volume_previews_live_and_cancel_restores_it(self):
+        self.app.apply_settings(replace(self.app.settings, music_volume=80))
+        self.assertEqual(self.app.sound.music.volume, 80)
+        self.app.show_options()
+        self.app.options._values["music_volume"].set(25)
+        self.assertEqual(self.app.sound.music.volume, 25)
+        self.app.options.close()
+        self.assertEqual(self.app.sound.music.volume, 80)
+        self.app.show_options()
+        self.app.options._values["music_volume"].set(30)
+        self.app.options._accept()
+        self.assertEqual(self.app.sound.music.volume, 30)
+        self.assertEqual(self.store.load().music_volume, 30)
 
     def test_tray_activation_and_compact_round_trip(self):
         from refocus_timer.timer import State

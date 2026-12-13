@@ -18,15 +18,16 @@ The source has no third-party runtime dependencies. Both launchers accept a dura
 
 ## Use the timer
 
-- Enter 0 for a stopwatch or 1–5999 for a countdown. Use **Up** and **Down** to change the value by five. Set seconds mode in **⋯ → Options → General** to enter seconds.
+- Enter 0 for a stopwatch or 1–5999 for a countdown. Use **Up** and **Down** to change the value by five. Set seconds mode in **⋯ → Options → Timer** to enter seconds.
 - Click **⋯** beside the controls, or right-click the time, for every command: Start/Pause, Reset, Compact mode, Options, Save settings, About, and Exit.
 - Press **Enter** to start or pause. Click the time to start or pause and double-click to reset. **Ctrl+R** also resets. **Esc** closes the app.
-- Enable **Show elapsed time** in **⋯ → Options → General** to see a smaller clock to the right of the countdown. It counts from the first Start through pauses and automatic restarts. Stop/Reset freezes that total and the next Start begins at zero. The elapsed time turns red after 30 minutes; change the limit beside the option. The number beneath it counts how many times the countdown ran out and restarted automatically.
-- Enable **Restart the countdown after the alarm** in **⋯ → Options → General** to show the restart fraction beside the duration. Choose **None** to repeat the original duration, pick **1/2**, **1/3**, **1/4**, or **1/5**, or enter a decimal greater than 0 and at most 1. Press **Enter** or leave the field to apply it. Each shortened restart uses that fraction of the previous duration, rounded down to a whole second with a one-minute minimum. Reset returns to the starting duration.
-- Use **⋯ → Options** to select message, Windows notification, WAV, and program/file alarms. Use **Test** beside each alarm to try it immediately. Windows controls where notification icons appear and can suppress notification pop-ups when Do Not Disturb is on.
-- **Play music during the countdown** is enabled by default in **⋯ → Options → Alarms**. Refocus Timer plays the bundled tracks in numeric order. Each countdown gets one looping track, and the playlist wraps after the last track. Pause holds the track at its current position, and Reset returns to the first track. An automatic restart with music waits for the WAV alarm before starting the next countdown. Without a message box to dismiss, that alarm plays once. When running from source, place any additional numbered MP3 or WAV files in `refocus_timer/assets/music`.
+- Enable **Show elapsed time** in **⋯ → Options → Timer** to see a smaller clock to the right of the countdown. It counts from the first Start through pauses and automatic restarts. Stop/Reset freezes that total and the next Start begins at zero. The elapsed time turns red after 30 minutes; change the limit beside the option. The number beneath it counts how many times the countdown ran out and restarted automatically.
+- Enable **Restart the countdown after the alarm** in **⋯ → Options → Timer** and set **Each restart lasts** below it. Choose **None** to repeat the original duration, pick **1/2**, **1/3**, **1/4**, or **1/5**, or enter a decimal greater than 0 and at most 1. Each shortened restart uses that fraction of the previous duration, rounded down to a whole second with a one-minute minimum. Reset returns to the starting duration.
+- Use **⋯ → Options → Sound** to select message, Windows notification, WAV, and program/file alarms. Use **Test** beside each alarm to try it immediately. Windows controls where notification icons appear and can suppress notification pop-ups when Do Not Disturb is on.
+- **Play music** is enabled by default in **⋯ → Options → Sound**. Use the **Music volume** slider beside it to keep the music quieter than other programs; you hear the change while you drag it, and alarms always play at full volume. Refocus Timer plays the bundled tracks in numeric order. Each countdown gets one looping track, and the playlist wraps after the last track. Pause holds the track at its current position, and Reset returns to the first track. An automatic restart with music waits for the WAV alarm before starting the next countdown. Without a message box to dismiss, that alarm plays once. When running from source, place any additional numbered MP3 or WAV files in `refocus_timer/assets/music`.
 - Right-click the notification icon to see the time and controls. Click it to restore a window minimized to the notification area or to pause or resume a visible timer.
 - Moving the pointer out of the timer window switches to compact mode and keeps the clock at the size you set by resizing the window. Move the pointer back over the clock to restore the controls. Use **Ctrl+M** or right-click the time to switch modes manually.
+- Keep the window on top, minimize it to the notification area, choose its startup position, and turn automatic saving on or off in **⋯ → Options → Window**.
 - Resize the window to change the clock text size. Set the font family, style, and colors in **⋯ → Options → Appearance**.
 
 Settings are saved automatically by default to **%LOCALAPPDATA%\RefocusTimer\refocus_timer.ini**. If you used this app under its earlier name, SnapTimer, it keeps using your existing **snaptimer.ini**. The first-run defaults keep the window on top, remember its position, show elapsed time, and restart the countdown after playing `alarm_03.wav`. The clock uses bold green Arial on a black background. For a portable setup, launch once with **--portable** from a writable folder. Subsequent launches use the INI beside the executable when it exists. You can also copy in an existing SnapTimer INI or use **--ini PATH** to give an instance its own settings. Relative alarm paths are first resolved beside the INI, then beside the executable or source launcher, and then against the bundled assets.
@@ -73,6 +74,10 @@ The original [SnapTimer](https://github.com/jaden/SnapTimer) was written by Dan 
 Countdown recording credits and licenses are listed in `MUSIC-CREDITS.md` in the Windows ZIP and in `refocus_timer/assets/music/ATTRIBUTION.md` in the source folder.
 
 ## Changelog
+
+### 2026-12-13
+
+- Regrouped Options into Timer, Sound, Window, and Appearance tabs, moved the restart fraction from the main window into the Timer tab, and added a music volume slider that leaves alarms at full volume.
 
 ### 2026-12-12
 

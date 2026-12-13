@@ -32,6 +32,10 @@ class FakePlayer:
         self.path = None
         self.mode = "closed"
         self.fail = fail
+        self.volume = 100
+
+    def set_volume(self, percent):
+        self.volume = percent
 
     def play(self, path):
         if self.fail:
