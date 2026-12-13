@@ -20,6 +20,9 @@ The source has no third-party runtime dependencies. Both launchers accept a dura
 
 - Enter 0 for a stopwatch or 1–5999 for a countdown. Use **Up** and **Down** to change the value by five. Set seconds mode in **⋯ → Options → Timer** to enter seconds.
 - Click **⋯** beside the controls, or right-click the time, for every command: Start/Pause, Reset, Compact mode, Options, Save settings, About, and Exit.
+- Pick what you are working on from the task dropdown under the time, and type the first small step or any note in the field beside it. Its dropdown lists your earlier comments, newest first. A session runs from the first Start until Reset or Exit, through pauses and automatic restarts, and is added to **sessions.csv** with its start and end times, total time, time without pauses, number of pauses, task, and comment. The task and comment it is saved with are the ones selected when it ends. Sessions with the **<empty>** task, or that ran for less than a minute without pauses, are not saved; change the minimum in **⋯ → Options → Tasks**. The last task is selected again the next time the app opens.
+- Edit the tasks with **Edit task list…** in **⋯ → Options → Tasks**, which opens **tasks.csv**, one task per line. The dropdown picks up changes the next time it opens. Hide the task line in the same tab; while it is hidden the task is **<empty>** and nothing is recorded.
+- If Windows shuts down or the app closes unexpectedly, the session is recorded the next time the app opens, ending when it was last saved, within 30 seconds. If **sessions.csv** is open in a program that locks it, such as Excel, the session is kept in **sessions-unsaved.csv** and added on the next successful write.
 - Press **Enter** to start or pause. Click the time to start or pause and double-click to reset. **Ctrl+R** also resets. **Esc** closes the app.
 - Enable **Show elapsed time** in **⋯ → Options → Timer** to see a smaller clock to the right of the countdown. It counts from the first Start through pauses and automatic restarts. Stop/Reset freezes that total and the next Start begins at zero. The elapsed time turns red after 30 minutes; change the limit beside the option. The number beneath it counts how many times the countdown ran out and restarted automatically.
 - Enable **Restart the countdown after the alarm** in **⋯ → Options → Timer** and set **Each restart lasts** below it. Choose **None** to repeat the original duration, pick **1/2**, **1/3**, **1/4**, or **1/5**, or enter a decimal greater than 0 and at most 1. Each shortened restart uses that fraction of the previous duration, rounded down to a whole second with a one-minute minimum. Reset returns to the starting duration.
@@ -30,7 +33,7 @@ The source has no third-party runtime dependencies. Both launchers accept a dura
 - Keep the window on top, minimize it to the notification area, choose its startup position, and turn automatic saving on or off in **⋯ → Options → Window**.
 - Resize the window to change the clock text size. Set the font family, style, and colors in **⋯ → Options → Appearance**.
 
-Settings are saved automatically by default to **%LOCALAPPDATA%\RefocusTimer\refocus_timer.ini**. If you used this app under its earlier name, SnapTimer, it keeps using your existing **snaptimer.ini**. The first-run defaults keep the window on top, remember its position, show elapsed time, and restart the countdown after playing `alarm_03.wav`. The clock uses bold green Arial on a black background. For a portable setup, launch once with **--portable** from a writable folder. Subsequent launches use the INI beside the executable when it exists. You can also copy in an existing SnapTimer INI or use **--ini PATH** to give an instance its own settings. Relative alarm paths are first resolved beside the INI, then beside the executable or source launcher, and then against the bundled assets.
+Settings are saved automatically by default to **%LOCALAPPDATA%\RefocusTimer\refocus_timer.ini**. If you used this app under its earlier name, SnapTimer, it keeps using your existing **snaptimer.ini**. The first-run defaults keep the window on top, remember its position, show elapsed time, and restart the countdown after playing `alarm_03.wav`. The clock uses bold green Arial on a black background. For a portable setup, launch once with **--portable** from a writable folder. Subsequent launches use the INI beside the executable when it exists. You can also copy in an existing SnapTimer INI or use **--ini PATH** to give an instance its own settings. The task list and session log are stored beside the INI file, so **--portable** and **--ini** give each setup its own. Relative alarm paths are first resolved beside the INI, then beside the executable or source launcher, and then against the bundled assets.
 
 ## Project structure
 
@@ -39,7 +42,8 @@ Settings are saved automatically by default to **%LOCALAPPDATA%\RefocusTimer\ref
 | timer.py | Countdown and stopwatch state. Fractional time survives pause and resume, and expiration fires once. |
 | settings.py | Original INI keys, defaults, path resolution, and atomic writes. |
 | soundtrack.py | Ticking, one looping music track per interval, and whether an automatic restart waits for the alarm. |
-| app.py, options.py | Main timer window, commands, window placement, and three-tab options dialog. |
+| tasks.py | Task list, session log CSV files, the session being timed, and recovery after a crash. |
+| app.py, options.py | Main timer window, task line, commands, window placement, and the tabbed options dialog. |
 | windows.py, alerts.py, music.py | Win32 calls for the notification icon and window geometry, WAV and MCI playback, and opening configured files. |
 
 The port fixes the original countdown’s off-by-one display, applies appearance changes without resetting an active timer, and restores the controls when exiting compact mode.
@@ -78,6 +82,7 @@ Countdown recording credits and licenses are listed in `MUSIC-CREDITS.md` in the
 ### 2026-12-13
 
 - Regrouped Options into Timer, Sound, Window, and Appearance tabs, moved the restart fraction from the main window into the Timer tab, and added a music volume slider that leaves alarms at full volume.
+- Added a task dropdown and comment field under the time. Each session with a task is saved to sessions.csv when it is reset or the app exits, with total and unpaused time, pauses, and the comment. Earlier comments can be picked again, and a session interrupted by a crash is recovered at the next launch.
 
 ### 2026-12-12
 

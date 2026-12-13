@@ -59,7 +59,7 @@ class DesktopTests(unittest.TestCase):
         display = self.app._display
         self.assertGreaterEqual(display.winfo_width(), display.winfo_reqwidth())
         self.assertGreaterEqual(display.winfo_height(), display.winfo_reqheight())
-        entry, toggle, reset, menu = self.app._controls.pack_slaves()
+        entry, toggle, reset, menu = self.app._buttons.pack_slaves()
         self.assertIs(entry, self.app.entry)
         self.assertIs(menu, self.app._menu_button)
         for button in (toggle, reset):
@@ -102,8 +102,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app._clock_font.cget("size"), clock_size)
         self.assertEqual(str(self.root.cget("menu")), "")
         display = self.app._display
+        buttons = self.app._buttons
         self.assertEqual(
-            controls.winfo_rootx() + controls.winfo_width(), display.winfo_rootx() + display.winfo_width(),
+            buttons.winfo_rootx() + buttons.winfo_width(), display.winfo_rootx() + display.winfo_width(),
         )
 
     def test_resizing_in_compact_mode_keeps_the_clock_size_when_the_controls_return(self):
@@ -333,7 +334,7 @@ class DesktopTests(unittest.TestCase):
     def test_restart_fraction_option_shortens_after_the_alarm_and_reset_restores_the_preset(self):
         from refocus_timer.timer import State
 
-        self.assertEqual(len(self.app._controls.pack_slaves()), 4)
+        self.assertEqual(len(self.app._buttons.pack_slaves()), 4)
         self.app.show_options()
         options = self.app.options
         fraction = options._restart_fraction_box
@@ -390,6 +391,94 @@ class DesktopTests(unittest.TestCase):
         self.app.options._accept()
         self.assertEqual(self.app.sound.music.volume, 30)
         self.assertEqual(self.store.load().music_volume, 30)
+
+    def test_task_line_records_sessions_and_offers_earlier_comments(self):
+        from datetime import datetime, timedelta
+        from refocus_timer.tasks import EMPTY_TASK
+
+        clock = {"wall": datetime(2026, 12, 13, 9, 0), "mono": 0.0}
+        self.app._now = lambda: clock["wall"]
+        self.app._monotonic = lambda: clock["mono"]
+
+        def advance(seconds):
+            clock["wall"] += timedelta(seconds=seconds)
+            clock["mono"] += seconds
+
+        self.app._entry_text.set("0")  # Stopwatch, so the timer does not finish on its own
+        self.root.update()
+        self.assertTrue(self.app._task_line.winfo_ismapped())
+        self.assertEqual(self.app._task_text.get(), EMPTY_TASK)
+        self.assertEqual(self.app._task.cget("values")[:3], (EMPTY_TASK, "JOBS", "WORK"))
+        self.assertEqual(self.app._placeholder.winfo_manager(), "place")
+        self.app._comment_text.set("x")
+        self.assertEqual(self.app._placeholder.winfo_manager(), "")
+        self.app._comment_text.set("")
+
+        # A session without a task is not recorded.
+        self.app.toggle()
+        advance(120)
+        self.app.reset()
+        self.assertFalse(self.app.log.path.exists())
+
+        self.app._task_text.set("WORK")
+        self.app._task.event_generate("<<ComboboxSelected>>")
+        self.assertEqual(self.app.settings.last_task, "WORK")
+        self.app._comment_text.set("outline")
+        self.app.toggle()
+        advance(30)
+        self.app.toggle()  # Pause
+        advance(600)
+        self.app._task_text.set("STUDY")  # Changing the task keeps one session under the new task
+        self.app._task.event_generate("<<ComboboxSelected>>")
+        self.app.toggle()
+        advance(60)
+        self.app.reset()
+        (record,) = self.app.log.records()
+        self.assertEqual(
+            (record.start, record.total, record.active, record.task, record.comment, record.pauses),
+            (datetime(2026, 12, 13, 9, 2), 690, 90, "STUDY", "outline", 1),
+        )
+        self.assertFalse(self.app.log.active_path.exists())
+        self.assertEqual(self.app._comment.cget("values"), ("outline",))
+
+        # Shorter than the minimum: not recorded.
+        self.app.toggle()
+        advance(59)
+        self.app.reset()
+        self.assertEqual(len(self.app.log.records()), 1)
+
+        # A running session is saved for recovery and recorded on Exit.
+        self.app._comment_text.set("review")
+        self.app.toggle()
+        advance(31)
+        self.root.update()
+        self.wait_for(lambda: self.app.log.active_path.exists())
+        advance(60)
+        self.app.close()
+        self.assertEqual([r.comment for r in self.app.log.records()], ["outline", "review"])
+        self.assertFalse(self.app.log.active_path.exists())
+        self.assertEqual(self.store.load().last_task, "STUDY")
+
+    def test_hiding_the_task_line_selects_empty_and_keeps_the_clock_size(self):
+        from refocus_timer.tasks import EMPTY_TASK
+
+        self.root.geometry("420x255")
+        self.root.update()
+        self.app._task_text.set("WORK")
+        self.app._remember_task()
+        clock_height = self.app._clock_area.winfo_height()
+        height = self.root.winfo_height()
+        self.app.apply_settings(replace(self.app.settings, show_tasks=False))
+        self.root.update()
+        self.assertFalse(self.app._task_line.winfo_ismapped())
+        self.assertEqual(self.app._task_text.get(), EMPTY_TASK)
+        self.assertEqual(self.app.current_task, "")
+        self.assertEqual(self.app._clock_area.winfo_height(), clock_height)
+        self.assertLess(self.root.winfo_height(), height)
+        self.app.apply_settings(replace(self.app.settings, show_tasks=True))
+        self.root.update()
+        self.assertTrue(self.app._task_line.winfo_ismapped())
+        self.assertEqual(self.root.winfo_height(), height)
 
     def test_tray_activation_and_compact_round_trip(self):
         from refocus_timer.timer import State

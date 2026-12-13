@@ -6,10 +6,12 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import colorchooser, filedialog, font, messagebox, ttk
 
+from .alerts import open_file
 from .settings import (
     ASSETS, POSITIONS, RESTART_FRACTIONS, Settings, SettingsStore, color_hex, color_value,
     parse_restart_fraction,
 )
+from .tasks import TASKS_FILE, SessionLog, TaskList
 from .timer import MAX_DURATION
 
 DISPLAY_BACKGROUND = "#eaf0f7"
@@ -80,7 +82,7 @@ class Options(tk.Toplevel):
         tabs.pack(fill="both", expand=True)
         self._pages = {}
         for title, build in (
-            ("Timer", self._timer), ("Sound", self._sound),
+            ("Timer", self._timer), ("Tasks", self._tasks), ("Sound", self._sound),
             ("Window", self._window), ("Appearance", self._appearance),
         ):
             page = ttk.Frame(tabs, padding=15)
@@ -150,6 +152,59 @@ class Options(tk.Toplevel):
 
         self._checks(self._group(page, "Mouse"), MOUSE_OPTIONS)
 
+    def _tasks(self, page: ttk.Frame) -> None:
+        line = self._group(page, "Task line")
+        ttk.Checkbutton(
+            line, text="Show the task and comment under the time",
+            variable=self._variable("show_tasks", tk.BooleanVar),
+        ).grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Label(
+            line, text="Choose <empty> to time without recording a session.", foreground="#555",
+        ).grid(row=1, column=0, sticky="w", padx=(22, 0))
+
+        log = self._group(page, "Session log")
+        minimum = ttk.Frame(log)
+        minimum.grid(row=0, column=0, sticky="w", pady=2)
+        ttk.Label(minimum, text="Don't record sessions shorter than").pack(side="left")
+        self._min_record = tk.StringVar(self, str(self._original.min_record_minutes))
+        ttk.Spinbox(
+            minimum, from_=0, to=MAX_DURATION, width=5, textvariable=self._min_record,
+            validate="key", validatecommand=self._minutes_validation(),
+        ).pack(side="left", padx=4)
+        ttk.Label(minimum, text="minutes").pack(side="left")
+        ttk.Label(
+            log, text="Only the time the timer ran counts, not pauses.", foreground="#555",
+        ).grid(row=1, column=0, sticky="w")
+
+        files = ttk.Frame(page)
+        files.pack(fill="x")
+        ttk.Button(files, text="Edit task list…", command=self._edit_tasks).pack(side="left")
+        ttk.Button(files, text="Open session log", command=self._open_log).pack(side="left", padx=8)
+
+    def _minutes_validation(self):
+        return (
+            self.register(lambda text: not text or (len(text) <= 4 and text.isascii() and text.isdecimal())),
+            "%P",
+        )
+
+    def _edit_tasks(self) -> None:
+        tasks = TaskList(self._store.path.parent / TASKS_FILE)
+        try:
+            tasks.ensure_file()
+            open_file(tasks.path)
+        except OSError as error:
+            messagebox.showerror("Refocus Timer Tasks", str(error), parent=self)
+
+    def _open_log(self) -> None:
+        path = SessionLog(self._store.path.parent).path
+        if not path.is_file():
+            messagebox.showinfo("Refocus Timer Sessions", "No sessions have been recorded yet.", parent=self)
+            return
+        try:
+            open_file(path)
+        except OSError as error:
+            messagebox.showerror("Refocus Timer Sessions", str(error), parent=self)
+
     def _window(self, page: ttk.Frame) -> None:
         window = self._group(page, "Window")
         self._checks(window, WINDOW_OPTIONS[:2])
@@ -165,13 +220,9 @@ class Options(tk.Toplevel):
         limit = ttk.Frame(page)
         limit.grid(row=row, column=1, sticky="w", padx=(10, 0))
         ttk.Label(limit, text="Red after").pack(side="left")
-        validation = (
-            self.register(lambda text: not text or (len(text) <= 4 and text.isascii() and text.isdecimal())),
-            "%P",
-        )
         spinbox = ttk.Spinbox(
             limit, from_=1, to=MAX_DURATION, increment=5, width=5, textvariable=self._elapsed_limit,
-            validate="key", validatecommand=validation,
+            validate="key", validatecommand=self._minutes_validation(),
         )
         spinbox.pack(side="left", padx=4)
         ttk.Label(limit, text="minutes").pack(side="left")
@@ -182,12 +233,12 @@ class Options(tk.Toplevel):
         enabled.trace_add("write", sync)
         sync()
 
-    def _elapsed_limit_minutes(self) -> int:
-        """The entered limit, kept within range. An empty or invalid entry keeps the old limit."""
-        text = self._elapsed_limit.get()
+    def _minutes(self, variable: tk.StringVar, key: str, low: int) -> int:
+        """The entered minutes, kept within range. An empty or invalid entry keeps the old value."""
+        text = variable.get()
         if not (text.isascii() and text.isdecimal()):
-            return self._original.elapsed_limit
-        return min(MAX_DURATION, max(1, int(text)))
+            return getattr(self._original, key)
+        return min(MAX_DURATION, max(low, int(text)))
 
     def _sound(self, page: ttk.Frame) -> None:
         alarms = self._group(page, "When time is up")
@@ -344,7 +395,8 @@ class Options(tk.Toplevel):
         return replace(
             self._original, **(values | {
                 "position": POSITIONS.index(self._position.get()),
-                "elapsed_limit": self._elapsed_limit_minutes(),
+                "elapsed_limit": self._minutes(self._elapsed_limit, "elapsed_limit", 1),
+                "min_record_minutes": self._minutes(self._min_record, "min_record_minutes", 0),
                 "font_name": values["font_name"].strip() or Settings.font_name,
                 "font_color": self._foreground,
                 "background_color": self._background,

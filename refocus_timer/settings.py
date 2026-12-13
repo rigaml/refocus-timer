@@ -70,6 +70,10 @@ class Settings:
     run_app: str = ""
     run_app_enabled: bool = False
 
+    show_tasks: bool = True
+    last_task: str = ""  # Selected again at startup. Empty is the <empty> task.
+    min_record_minutes: int = 1  # Shorter sessions are not added to the log.
+
     width: int = 0
     height: int = 0
     x: int = 0
@@ -113,6 +117,9 @@ INI_KEYS = {
         "audio_file": "AudioFile", "audio_file_enabled": "AudioFileEnabled",
         "music_enabled": "MusicEnabled", "music_volume": "MusicVolume",
         "run_app": "RunApp", "run_app_enabled": "RunAppEnabled",
+    },
+    "Tasks": {
+        "show_tasks": "ShowTasks", "last_task": "LastTask", "min_record_minutes": "MinRecordMinutes",
     },
     "Placement": {
         "width": "WinWidth", "height": "WinHeight", "x": "WinLeft",
@@ -221,7 +228,7 @@ class SettingsStore:
             "duration": (0, MAX_DURATION), "elapsed_limit": (1, MAX_DURATION), "position": (int(min(Position)), int(max(Position))),
             "width": (0, 32767), "height": (0, 32767), "font_size": (8, 96),
             "font_style": (0, 15), "x": (-32768, 32767), "y": (-32768, 32767),
-            "music_volume": (0, 100),
+            "music_volume": (0, 100), "min_record_minutes": (0, MAX_DURATION),
         }
         for field, (low, high) in limits.items():
             value = values.get(field, getattr(defaults, field))

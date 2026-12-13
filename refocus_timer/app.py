@@ -1,7 +1,9 @@
 """Refocus Timer desktop interface and coordination between the timer and Windows."""
 
 from dataclasses import replace
+from datetime import datetime
 from functools import partial
+from time import monotonic
 import tkinter as tk
 from tkinter import font, messagebox, ttk
 
@@ -11,6 +13,7 @@ from .music import numbered_tracks
 from .options import DISPLAY_BACKGROUND, DISPLAY_FOREGROUND, Options, font_attributes
 from .settings import ASSETS, Position, Settings, SettingsStore, color_hex
 from .soundtrack import SoundError, Soundtrack
+from .tasks import EMPTY_TASK, TASKS_FILE, Session, SessionLog, TaskList, worth_keeping
 from .timer import MAX_DURATION, State, Timer, format_time
 from .windows import (
     GetDoubleClickTime, SetForegroundWindow, Tray, cursor_position, disable_maximize_button,
@@ -32,6 +35,8 @@ CLOCK_PADDING = 2
 DEFAULT_CLOCK_POINTS = 38
 MIN_CLOCK_PIXELS = 12
 ELAPSED_WARNING_COLOR = "#ff0000"
+SNAPSHOT_SECONDS = 30  # How often a running session is saved for recovery after a crash
+PLACEHOLDER = "First tiny step…"
 # Font sizes beside the clock, in fifths of the clock size. The two lines together are about
 # as tall as the clock.
 ELAPSED_FIFTHS, OVERRUN_FIFTHS = 3, 2
@@ -90,6 +95,20 @@ class RefocusTimer:
         self._overrun_text = tk.StringVar(root, "0")
         self._elapsed_warning = False
         self._entry_text = tk.StringVar(root, str(settings.duration))
+        self.tasks = TaskList(store.path.parent / TASKS_FILE)
+        self.log = SessionLog(store.path.parent)
+        self.session: Session | None = None
+        self._tracked_state = None
+        self._snapshot_time = 0.0
+        self._now = datetime.now
+        self._monotonic = monotonic
+        self._task_text = tk.StringVar(root, settings.last_task if settings.show_tasks and settings.last_task else EMPTY_TASK)
+        self._comment_text = tk.StringVar(root)
+        self.log.recover(settings.min_record_minutes)
+        try:
+            self.log.append()  # Add records an earlier write could not.
+        except OSError:
+            pass
         # Tk sizes everything for the DPI it starts with. Sizes are saved in those units and
         # scaled to the DPI of the monitor the window is on. Tk can report a fractional DPI,
         # such as 120.12 for 120, which would rescale everything slightly on startup, so use
@@ -166,10 +185,14 @@ class RefocusTimer:
         self._overrun_display.pack(side="top", expand=True, anchor="n", pady=(0, CLOCK_PADDING))
 
         self._controls = ttk.Frame(frame, padding=(0, 3, 0, 0))
-        self._controls.pack(anchor="e")
+        self._controls.pack(fill="x")
+        self._build_task_line()
+        self._buttons = ttk.Frame(self._controls)
+        self._buttons.pack(anchor="e")
+        self._sync_task_line()
         validation = (self.root.register(self._valid_keystroke), "%P")
         self.entry = ttk.Spinbox(
-            self._controls, from_=0, to=MAX_DURATION, increment=5, width=5,
+            self._buttons, from_=0, to=MAX_DURATION, increment=5, width=5,
             textvariable=self._entry_text, validate="key", validatecommand=validation,
         )
         self.entry.pack(side="left", padx=(0, 3))
@@ -178,17 +201,17 @@ class RefocusTimer:
             for name, icon in (("Start", "play"), ("Pause", "pause"), ("Reset", "stop"))
         }
         self._toggle_button = ttk.Button(
-            self._controls, text="Start", image=self._control_images["Start"],
+            self._buttons, text="Start", image=self._control_images["Start"],
             compound="none", style="Toolbutton", command=self.toggle,
         )
         self._toggle_button.pack(side="left")
         ttk.Button(
-            self._controls, text="Reset", image=self._control_images["Reset"],
+            self._buttons, text="Reset", image=self._control_images["Reset"],
             compound="none", style="Toolbutton", command=self.reset,
         ).pack(side="left")
         # The commands live in this menu instead of a menu bar, which keeps the window short.
         self._menu_button = ttk.Button(
-            self._controls, text="⋯", width=2, style="Toolbutton", command=self._show_menu_below_button,
+            self._buttons, text="⋯", width=2, style="Toolbutton", command=self._show_menu_below_button,
         )
         self._menu_button.pack(side="left")
 
@@ -197,6 +220,113 @@ class RefocusTimer:
             display.bind("<Double-Button-1>", self._double_click)
             display.bind("<Button-3>", self._display_menu)
         self._clock_area.bind("<Configure>", self._fit_clock)
+
+    def _build_task_line(self) -> None:
+        """The task dropdown and the comment field under the time."""
+        line = self._task_line = ttk.Frame(self._controls)
+        self._task = ttk.Combobox(
+            line, textvariable=self._task_text, state="readonly", width=9, postcommand=self._load_tasks,
+        )
+        self._task.pack(side="left", padx=(0, 3))
+        self._task.bind("<<ComboboxSelected>>", self._task_selected)
+        self._comment = ttk.Combobox(line, textvariable=self._comment_text, width=8)
+        self._comment.pack(side="left", fill="x", expand=True)
+        # Enter leaves the field and starts or pauses the timer. Escape only leaves it.
+        for key in ("<Return>", "<KP_Enter>"):
+            self._comment.bind(key, lambda event: self.root.focus_set())
+        self._comment.bind("<Escape>", lambda event: (self.root.focus_set(), "break")[1])
+        self._placeholder = tk.Label(
+            self._comment, text=PLACEHOLDER, background="SystemWindow", foreground="SystemGrayText",
+            borderwidth=0, padx=0, pady=0,
+        )
+        self._placeholder.bind("<Button-1>", lambda event: self._comment.focus_set())
+        for event in ("<FocusIn>", "<FocusOut>"):
+            self._comment.bind(event, self._sync_placeholder, add=True)
+        self._comment_text.trace_add("write", self._sync_placeholder)
+        self._load_tasks()
+        self._refresh_comments()
+        self._sync_placeholder()
+
+    def _load_tasks(self) -> None:
+        """Read the task list again when the dropdown opens, in case the file was edited."""
+        self._task.configure(values=(EMPTY_TASK,) + self.tasks.load())
+
+    def _refresh_comments(self) -> None:
+        self._comment.configure(values=self.log.comments())
+
+    def _sync_placeholder(self, *_) -> None:
+        focused = self.root.tk.call("focus") == str(self._comment)
+        if self._comment_text.get() or focused:
+            self._placeholder.place_forget()
+        else:
+            self._placeholder.place(x=4, rely=0.5, anchor="w")
+
+    def _sync_task_line(self) -> None:
+        if self.settings.show_tasks:
+            self._task_line.pack(fill="x", pady=(0, 3), before=self._buttons)
+        else:
+            self._task_line.pack_forget()
+            self._task_text.set(EMPTY_TASK)
+            self._remember_task()
+
+    def _task_selected(self, _event) -> None:
+        self._task.selection_clear()
+        self._remember_task()
+        self._save_snapshot()
+
+    def _remember_task(self) -> None:
+        self.settings = replace(self.settings, last_task=self.current_task)
+
+    @property
+    def current_task(self) -> str:
+        """The selected task, or an empty string for <empty> or a hidden task line."""
+        task = self._task_text.get()
+        return "" if task == EMPTY_TASK or not self.settings.show_tasks else task
+
+    def _follow_session(self) -> None:
+        """Start, pause, resume, or end the timed session to follow the timer."""
+        state = self.timer.state
+        previous, self._tracked_state = self._tracked_state, state
+        if state is previous:
+            return
+        if state is State.READY:
+            self._end_session()
+            return
+        if state is State.RUNNING:
+            if self.session is None:
+                self.session = Session(self._now(), self._monotonic())
+            else:
+                self.session.resume(self._monotonic())
+        elif self.session is not None:
+            self.session.stop(self._now(), self._monotonic(), pause=state is State.PAUSED)
+        self._save_snapshot()
+
+    def _save_snapshot(self) -> None:
+        if self.session is not None:
+            self._snapshot_time = self._monotonic()
+            self.log.save_active(self.session.snapshot(
+                self._now(), self._snapshot_time, self.current_task, self._comment_text.get(),
+            ))
+
+    def _end_session(self) -> None:
+        """Add the session to the log if it has a task and ran long enough."""
+        session, self.session = self.session, None
+        if session is None:
+            return
+        record = session.record(self._now(), self._monotonic(), self.current_task, self._comment_text.get())
+        self.log.save_active(None)
+        if not worth_keeping(record, self.settings.min_record_minutes):
+            return
+        try:
+            self.log.append(record)
+        except OSError as error:
+            messagebox.showwarning(
+                "Refocus Timer Sessions",
+                f"Could not add the session to {self.log.path}\n\n{error}\n\n"
+                "Close the file in other programs. The session is kept and will be added next time.",
+                parent=self.root,
+            )
+        self._refresh_comments()
 
     def _apply_window_bindings(self) -> None:
         for shortcut, action in (
@@ -315,6 +445,10 @@ class RefocusTimer:
             self._sync_ticking()
         if self.timer.state is State.RUNNING and self.sound.music.path is not None:
             self._sync_music()  # Loops the track when it reaches its end.
+        if self.session is not None and self.session.running and (
+            self._monotonic() - self._snapshot_time >= SNAPSHOT_SECONDS
+        ):
+            self._save_snapshot()
         if self.root.state() == "normal":
             self._sync_dpi()  # The window moved to a monitor with another scale, or the scale changed.
         self._render()
@@ -322,6 +456,7 @@ class RefocusTimer:
         self._poll_job = self.root.after(75, self._tick)
 
     def _render(self, *, force=False) -> None:
+        self._follow_session()
         state = self.timer.state
         time_text = format_time(self.timer.seconds, self.settings.hide_seconds)
         clock_width_changed = len(time_text) != len(self._time_text.get())
@@ -693,6 +828,9 @@ class RefocusTimer:
         # The combobox popup is a Tcl window with no corresponding Tkinter widget.
         if self.root.tk.call("grab", "current", self.root):
             return
+        # Keep the controls while the comment is being typed. Enter or Escape leaves the field.
+        if not self.compact and self.root.tk.call("focus") == str(self._comment):
+            return
         inside = pointer_over_window(self.root.winfo_id())
         if inside is None:
             return
@@ -719,12 +857,22 @@ class RefocusTimer:
             self._controls.pack_forget()
             self.root.focus_set()
         else:
-            self._controls.pack(anchor="e")
+            self._controls.pack(fill="x")
         self.root.update_idletasks()
         self._update_minimum_size()
         self._restore_size(size)
         if not compact and self._full_focus is not None:
             self._full_focus.focus_set()
+
+    def _resize_controls(self, change) -> None:
+        """Make a change to the controls, growing or shrinking the window so the clock keeps its size."""
+        clock_height = self._clock_area.winfo_height() + 2 * WINDOW_PADDING
+        change()
+        if self.compact or self.root.state() != "normal":
+            return
+        self.root.update_idletasks()
+        self._update_minimum_size()
+        self._restore_size((self.root.winfo_width(), clock_height + self._controls.winfo_reqheight()))
 
     def show_options(self) -> None:
         if self.alarm:
@@ -748,8 +896,11 @@ class RefocusTimer:
 
     def apply_settings(self, settings: Settings) -> None:
         changed_units = settings.seconds_mode != self.settings.seconds_mode
-        self.settings = settings
+        changed_tasks = settings.show_tasks != self.settings.show_tasks
+        self.settings = replace(settings, last_task=self.settings.last_task)
         self.sound.set_music_volume(settings.music_volume)
+        if changed_tasks:
+            self._resize_controls(self._sync_task_line)
         if changed_units:
             self._set_preset(self._duration)
         self._render(force=True)
@@ -795,6 +946,7 @@ class RefocusTimer:
             if job is not None:
                 self.root.after_cancel(job)
         self.sound.stop_all()
+        self._end_session()
         if self.settings.auto_save:
             self.save()
         if self.tray:
