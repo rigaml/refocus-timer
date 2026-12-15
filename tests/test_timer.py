@@ -63,6 +63,26 @@ class TimerTests(unittest.TestCase):
         timer.start()  # Starting by hand after the alarm begins a new session.
         self.assertEqual(timer.overruns, 0)
 
+    def test_a_start_after_a_reset_or_a_finished_countdown_begins_a_new_session(self):
+        clock = Clock()
+        timer = Timer(10, clock)
+        self.assertEqual((timer.sessions, timer.duration), (0, 10))
+        timer.start()
+        timer.pause()
+        timer.start()
+        self.assertEqual(timer.sessions, 1)
+        clock.now = 10
+        self.assertTrue(timer.advance())
+        timer.restart_after_alarm(Fraction(1, 2))
+        self.assertEqual((timer.sessions, timer.overruns, timer.duration), (1, 1, 60))
+        clock.now = 70
+        self.assertTrue(timer.advance())
+        timer.start()  # Not an automatic restart
+        self.assertEqual((timer.sessions, timer.overruns, timer.session_seconds), (2, 0, 0))
+        timer.reset()
+        timer.start()
+        self.assertEqual(timer.sessions, 3)
+
     def test_pausing_preserves_fractional_seconds(self):
         clock = Clock()
         timer = Timer(2, clock)

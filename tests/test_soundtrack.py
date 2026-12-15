@@ -114,21 +114,19 @@ class SoundtrackTests(unittest.TestCase):
 
     def test_restart_waits_for_the_alarm_only_when_music_moves_to_the_next_track(self):
         sound = soundtrack()
-        base = Settings(auto_restart=True, music_enabled=True, loop_audio=False, message_enabled=False)
+        base = Settings(auto_restart=True, music_enabled=True, message_enabled=False)
         self.assertTrue(sound.alarm_delays_restart(base, countdown=True))
         self.assertFalse(sound.alarm_delays_restart(base, countdown=False))
-        for change in (
-            {"auto_restart": False}, {"music_enabled": False}, {"loop_audio": True, "message_enabled": True},
-        ):
+        for change in ({"auto_restart": False}, {"music_enabled": False}):
             with self.subTest(change=change):
                 self.assertFalse(sound.alarm_delays_restart(replace(base, **change), countdown=True))
-        self.assertTrue(sound.alarm_delays_restart(replace(base, loop_audio=True), countdown=True))
+        self.assertTrue(sound.alarm_delays_restart(replace(base, message_enabled=True), countdown=True))
         self.assertFalse(soundtrack(tracks=()).alarm_delays_restart(base, countdown=True))
 
     def test_alarm_uses_the_interval_player_and_reports_when_it_ends(self):
         sound = soundtrack()
         alarm = Path("alarm.wav")
-        settings = Settings(auto_restart=True, music_enabled=True, loop_audio=True, message_enabled=False)
+        settings = Settings(auto_restart=True, music_enabled=True, message_enabled=False)
         sound.play_alarm(alarm, settings, countdown=True)
         self.assertTrue(sound.waiting_for_alarm)
         self.assertIsNone(sound.audio.current)
@@ -137,8 +135,11 @@ class SoundtrackTests(unittest.TestCase):
         self.assertFalse(sound.interval_alarm_playing())
         self.assertFalse(sound.waiting_for_alarm)
 
-        sound.play_alarm(alarm, replace(settings, auto_restart=False), countdown=True)
-        self.assertEqual(sound.audio.current, (alarm, True))
+        # Without the interval player, the alarm still plays once, never in a loop.
+        for change in ({"auto_restart": False}, {"music_enabled": False}, {"message_enabled": True}):
+            with self.subTest(change=change):
+                sound.play_alarm(alarm, replace(settings, **change), countdown=True)
+                self.assertEqual(sound.audio.current, (alarm, False))
         sound.preview(alarm)
         self.assertEqual(sound.audio.current, (alarm, False))
 

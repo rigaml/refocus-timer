@@ -18,8 +18,8 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(store.load(), Settings())
             wanted = Settings(
                 duration=90, always_on_top=True, minimize_to_tray=True, auto_start=True,
-                hide_seconds=True, show_elapsed=True, elapsed_limit=45, click_time=False, double_click_time=False,
-                auto_restart=True, restart_fraction="0.91", loop_audio=True, ticking=True, auto_save=False,
+                hide_seconds=True, show_elapsed=True, red_after_restarts=7, click_time=False, double_click_time=False,
+                auto_restart=True, restart_fraction="0.9", ticking=True, auto_save=False,
                 seconds_mode=True, message="100% prêt", message_enabled=False,
                 tray_message="⏰", tray_message_enabled=True, audio_file=r".\a.wav",
                 audio_file_enabled=True, music_enabled=True, music_volume=35, run_app=r"C:\A B\test.exe", run_app_enabled=True,
@@ -35,7 +35,7 @@ class SettingsTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "snaptimer.ini"
             path.write_bytes(
-                b"[main]\r\nMinutes=9000\r\nElapsedLimit=0\r\nSecondsMode=1\r\nAutoStart=bad\r\nShowElapsed=0\r\n"
+                b"[main]\r\nMinutes=9000\r\nRedAfterRestarts=40\r\nSecondsMode=1\r\nAutoStart=bad\r\nShowElapsed=0\r\n"
                 b"[Placement]\r\nWinPosition=777\r\nWinLeft=-1500\r\n"
                 b"[Alarms]\r\nMusicVolume=250\r\n[Fonts]\r\nColor=8388608\r\n[Other]\r\nKeep=1\r\n"
             )
@@ -45,8 +45,8 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(settings.seconds_mode)
             self.assertFalse(settings.auto_start)
             self.assertFalse(settings.show_elapsed)
-            self.assertEqual(settings.elapsed_limit, 1)
-            self.assertEqual(settings.restart_fraction, "None")
+            self.assertEqual(settings.red_after_restarts, 10)
+            self.assertEqual(settings.restart_fraction, "0.5")
             self.assertEqual(settings.x, -1500)
             self.assertEqual(settings.position, 5)
             self.assertEqual(settings.music_volume, 100)
@@ -60,9 +60,13 @@ class SettingsTests(unittest.TestCase):
             path = Path(folder) / "timer.ini"
             store = SettingsStore(path)
             path.write_text("[Main]\nRestartDivisor=3\n", encoding="utf-8")
-            self.assertEqual(store.load().restart_fraction, "1/3")
+            self.assertEqual(store.load().restart_fraction, "0.3")
             path.write_text("[Main]\nRestartDivisor=3\nRestartFraction=1.5\n", encoding="utf-8")
-            self.assertEqual(store.load().restart_fraction, "None")
+            self.assertEqual(store.load().restart_fraction, "0.5")
+            # Values saved by earlier versions move to the nearest tenth.
+            for saved, wanted in (("None", "1"), ("1/2", "0.5"), ("1/4", "0.3"), ("0.91", "0.9"), ("0.01", "0.1")):
+                path.write_text(f"[Main]\nRestartFraction={saved}\n", encoding="utf-8")
+                self.assertEqual(store.load().restart_fraction, wanted, saved)
         self.assertEqual(parse_restart_fraction("None"), Fraction(1))
         self.assertEqual(parse_restart_fraction("1/5"), Fraction(1, 5))
         self.assertEqual(parse_restart_fraction(" 0.91 "), Fraction(91, 100))
@@ -113,7 +117,7 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(Settings(seconds_mode=False).unit_seconds, 60)
         self.assertEqual(Settings(seconds_mode=True).unit_seconds, 1)
         self.assertEqual(Settings(restart_fraction="1/4").restart_ratio, Fraction(1, 4))
-        self.assertEqual(Settings().restart_ratio, Fraction(1))
+        self.assertEqual(Settings().restart_ratio, Fraction(1, 2))
         self.assertEqual(len(POSITIONS), len(Position))
         self.assertEqual(POSITIONS[Position.REMEMBERED], "Remember position")
         self.assertEqual(Settings().position, Position.REMEMBERED)

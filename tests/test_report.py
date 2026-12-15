@@ -1,7 +1,9 @@
 from datetime import date, datetime, timedelta
 import unittest
 
-from refocus_timer.report import day_range, day_span, hours_minutes, seconds_within, task_totals
+from refocus_timer.report import (
+    day_range, day_span, estimates, hours_minutes, seconds_within, signed_hours_minutes, task_pauses, task_totals,
+)
 from refocus_timer.tasks import BREAK_TASK, Record
 
 DAY = date(2026, 12, 13)
@@ -47,6 +49,19 @@ class ReportTests(unittest.TestCase):
         records = [record("13:00", 30, "WORK"), record("08:45", 20, BREAK_TASK), record("16:10", 50, "SELF")]
         self.assertEqual(day_span(records, DAY), (datetime(2026, 12, 13, 8, 45), datetime(2026, 12, 13, 17)))
         self.assertIsNone(day_span(records, DAY - timedelta(days=1)))
+
+    def test_pauses_and_estimates_for_sessions_started_in_the_range(self):
+        base = record("09:00", 60, "WORK", active=50)
+        records = [
+            Record(base.start, base.end, base.active, "WORK", "outline", 2, "45"),
+            Record(base.start + timedelta(hours=2), base.end + timedelta(hours=2), 1200, "WORK", "", 1, ""),
+            Record(base.start - timedelta(days=1), base.end - timedelta(days=1), 600, "STUDY", "", 4, "10"),
+        ]
+        self.assertEqual(task_pauses(records, *day_range(DAY)), {"WORK": 3})
+        self.assertEqual(task_pauses(records, *day_range(DAY, 7)), {"WORK": 3, "STUDY": 4})
+        self.assertEqual(estimates(records, DAY), [(records[0], 45 * 60)])
+        self.assertEqual(signed_hours_minutes(300), "+0:05")
+        self.assertEqual(signed_hours_minutes(-3900), "−1:05")
 
     def test_hours_and_minutes(self):
         self.assertEqual(hours_minutes(0), "0:00")

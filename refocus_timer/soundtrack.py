@@ -92,19 +92,15 @@ class Soundtrack:
     def alarm_delays_restart(self, settings: Settings, countdown: bool) -> bool:
         """Whether an automatic restart waits for one full play of the alarm WAV.
 
-        The next music track starts only after the alarm ends. A looping alarm with a
-        message box is excluded: dismissing the box is what ends that alarm.
+        The next music track starts only after the alarm ends.
         """
-        return (
-            countdown and settings.auto_restart and settings.music_enabled and bool(self.tracks)
-            and not (settings.loop_audio and settings.message_enabled)
-        )
+        return countdown and settings.auto_restart and settings.music_enabled and bool(self.tracks)
 
     def play_alarm(self, path: Path, settings: Settings, *, countdown: bool) -> None:
         if self.alarm_delays_restart(settings, countdown):
             self.interval_alarm.play(path)
         else:
-            self.audio.play(path, loop=settings.loop_audio)
+            self.audio.play(path)  # Plays once
 
     def preview(self, path: Path) -> None:
         self.audio.play(path)

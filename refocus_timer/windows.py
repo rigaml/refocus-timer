@@ -123,12 +123,17 @@ SetProcessDpiAwarenessContext = _optional_api(user32, "SetProcessDpiAwarenessCon
 GetDpiForWindow = _optional_api(user32, "GetDpiForWindow", wt.UINT, wt.HWND)
 
 GetDoubleClickTime = _api(user32, 'GetDoubleClickTime', wt.UINT)
+RegisterHotKey = _api(user32, "RegisterHotKey", wt.BOOL, wt.HWND, ct.c_int, wt.UINT, wt.UINT)
+UnregisterHotKey = _api(user32, "UnregisterHotKey", wt.BOOL, wt.HWND, ct.c_int)
 
 NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION = range(5)
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO, NIF_SHOWTIP = 1, 2, 4, 0x10, 0x80
 NIIF_INFO = 1
 NOTIFYICON_VERSION_4 = 4
 WM_NULL = 0
+WM_HOTKEY = 0x0312
+MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x0001, 0x0002, 0x4000
+HWND_MESSAGE = wt.HWND(-3)  # Parent of a window that only receives messages
 WM_TRAY = 0x8001
 WM_CONTEXTMENU = 0x007B
 WM_GETTITLEBARINFOEX = 0x033F
@@ -290,6 +295,53 @@ class Tray:
         UnregisterClass(self._name, self._instance)
         for icon in self._icons.values():
             DestroyIcon(icon)
+
+
+class HotKeys:
+    """Shortcuts that work from any program. A press queues its action, which dispatch
+    runs on the Tk thread."""
+
+    def __init__(self) -> None:
+        self._pending: deque[Callable] = deque()
+        self._actions: dict[int, Callable] = {}
+        self._instance = GetModuleHandle(None)
+        self._name = f"RefocusTimer.HotKeys.{uuid4().hex}"
+        self._procedure = WNDPROC(self._window_proc)
+        window_class = WindowClass(instance=self._instance, name=self._name, procedure=self._procedure)
+        if not RegisterClass(ct.byref(window_class)):
+            raise ct.WinError(ct.get_last_error())
+        self._window = CreateWindow(0, self._name, "", 0, 0, 0, 0, 0, HWND_MESSAGE, None, self._instance, None)
+        if not self._window:
+            error = ct.WinError(ct.get_last_error())
+            UnregisterClass(self._name, self._instance)
+            raise error
+
+    def register(self, modifiers: int, key: int, action: Callable) -> bool:
+        """Return false if another program already uses the shortcut."""
+        identifier = len(self._actions) + 1
+        if not RegisterHotKey(self._window, identifier, modifiers | MOD_NOREPEAT, key):
+            return False
+        self._actions[identifier] = action
+        return True
+
+    def _window_proc(self, window, message, wparam, lparam):
+        if message == WM_HOTKEY and wparam in self._actions:
+            self._pending.append(self._actions[wparam])
+            return 0
+        return DefWindowProc(window, message, wparam, lparam)
+
+    def dispatch(self) -> None:
+        while self._pending:
+            self._pending.popleft()()
+
+    def close(self) -> None:
+        for identifier in self._actions:
+            UnregisterHotKey(self._window, identifier)
+        self._actions.clear()
+        if self._window:
+            DestroyWindow(self._window)
+            self._window = None
+            UnregisterClass(self._name, self._instance)
 
 
 def enable_dpi_awareness() -> None:
