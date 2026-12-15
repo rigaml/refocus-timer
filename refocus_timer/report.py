@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta
 import tkinter as tk
 from tkinter import ttk
 
-from .tasks import BREAK_TASK, Record, SessionLog
+from .tasks import BREAK_TASK, Record, SessionLog, estimate_minutes
 
 WEEK_DAYS = 7
 BAR_WIDTH = 180
@@ -43,6 +43,28 @@ def task_totals(records: Iterable[Record], start: datetime, end: datetime) -> li
         if seconds > 0:
             totals[record.task] = totals.get(record.task, 0.0) + seconds
     return sorted(totals.items(), key=lambda item: (item[0] == BREAK_TASK, -item[1], item[0].casefold()))
+
+
+def task_pauses(records: Iterable[Record], start: datetime, end: datetime) -> dict[str, int]:
+    """Pauses per task, for sessions that started between start and end."""
+    pauses: dict[str, int] = {}
+    for record in records:
+        if start <= record.start < end:
+            pauses[record.task] = pauses.get(record.task, 0) + record.pauses
+    return pauses
+
+
+def estimates(records: Iterable[Record], day: date) -> list[tuple[Record, int]]:
+    """Sessions that started on the day with an estimate, and the estimate in seconds."""
+    start, end = day_range(day)
+    return [
+        (record, minutes * 60) for record in records
+        if start <= record.start < end and (minutes := estimate_minutes(record)) is not None
+    ]
+
+
+def signed_hours_minutes(seconds: float) -> str:
+    return ("+" if seconds >= 0 else "−") + hours_minutes(abs(seconds))
 
 
 def day_span(records: Iterable[Record], day: date) -> tuple[datetime, datetime] | None:
@@ -93,6 +115,7 @@ class Report(tk.Toplevel):
         self._day_group.pack(fill="x")
         self._week_group = ttk.LabelFrame(body, padding=(10, 6))
         self._week_group.pack(fill="x", pady=(10, 0))
+        self._estimate_group = ttk.LabelFrame(body, text="Estimates on this day", padding=(10, 6))
 
         for key, action in (
             ("<Left>", lambda: self.move(-1)), ("<Right>", lambda: self.move(1)),
@@ -138,10 +161,32 @@ class Report(tk.Toplevel):
         week_start = day - timedelta(days=WEEK_DAYS - 1)
         self._day_group.configure(text="This day")
         self._week_group.configure(text=f"Last 7 days, {week_start.day} {week_start:%b} – {day.day} {day:%b}")
-        self._fill(self._day_group, task_totals(records, *day_range(day)))
-        self._fill(self._week_group, task_totals(records, *day_range(day, WEEK_DAYS)))
+        for group, days in ((self._day_group, 1), (self._week_group, WEEK_DAYS)):
+            bounds = day_range(day, days)
+            self._fill(group, task_totals(records, *bounds), task_pauses(records, *bounds))
+        self._fill_estimates(estimates(records, day))
 
-    def _fill(self, group: ttk.LabelFrame, totals: Sequence[tuple[str, float]]) -> None:
+    def _fill_estimates(self, rows: Sequence[tuple[Record, int]]) -> None:
+        """Each session with an estimate: what was expected, what it took, and the difference."""
+        group = self._estimate_group
+        for child in group.winfo_children():
+            child.destroy()
+        if not rows:
+            group.pack_forget()
+            return
+        group.pack(fill="x", pady=(10, 0))
+        for row, (record, expected) in enumerate(rows):
+            name = record.task + (f" · {record.comment}" if record.comment else "")
+            if len(name) > 30:
+                name = name[:29] + "…"
+            ttk.Label(group, text=name).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=1)
+            ttk.Label(group, text=f"expected {hours_minutes(expected)}", foreground=MUTED).grid(row=row, column=1, sticky="e")
+            ttk.Label(group, text=f"took {hours_minutes(record.active)}").grid(row=row, column=2, sticky="e", padx=(10, 0))
+            ttk.Label(group, text=signed_hours_minutes(record.active - expected), foreground=MUTED, width=7, anchor="e").grid(
+                row=row, column=3, sticky="e",
+            )
+
+    def _fill(self, group: ttk.LabelFrame, totals: Sequence[tuple[str, float]], pauses: dict[str, int]) -> None:
         for child in group.winfo_children():
             child.destroy()
         if not totals:
@@ -157,7 +202,11 @@ class Report(tk.Toplevel):
             bar.create_rectangle(0, 0, length, BAR_HEIGHT, width=0, fill=BREAK_COLOR if task == BREAK_TASK else WORK_COLOR)
             ttk.Label(group, text=hours_minutes(seconds), anchor="e", width=6).grid(row=row, column=2, sticky="e", padx=(10, 0))
             ttk.Label(group, text=f"{round(100 * seconds / total)}%", anchor="e", width=5).grid(row=row, column=3, sticky="e")
-        ttk.Separator(group).grid(row=len(totals), column=0, columnspan=4, sticky="ew", pady=4)
+            if count := pauses.get(task, 0):
+                ttk.Label(group, text=f"{count} pause{'s' if count != 1 else ''}", foreground=MUTED).grid(
+                    row=row, column=4, sticky="w", padx=(10, 0),
+                )
+        ttk.Separator(group).grid(row=len(totals), column=0, columnspan=5, sticky="ew", pady=4)
         ttk.Label(group, text="Total").grid(row=len(totals) + 1, column=0, sticky="w")
         ttk.Label(group, text=hours_minutes(total), anchor="e", width=6).grid(row=len(totals) + 1, column=2, sticky="e", padx=(10, 0))
 

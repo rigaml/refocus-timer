@@ -26,11 +26,18 @@ class Timer:
         # Automatic restarts in the session. Like session_seconds, it stays after a reset
         # and starts again at zero with the next session.
         self.overruns = 0
+        # Counts sessions. A Start after a reset or a finished countdown begins a new one.
+        self.sessions = 0
         self.reset()
 
     @property
     def stopwatch(self) -> bool:
         return self._duration == 0
+
+    @property
+    def duration(self) -> int:
+        """Seconds in the current interval, or 0 for a stopwatch."""
+        return self._duration
 
     @property
     def seconds(self) -> int:
@@ -69,6 +76,7 @@ class Timer:
         if self.state is State.READY:
             self._session_started = now
             self.overruns = 0
+            self.sessions += 1
         self._start_interval(now)
 
     def _start_interval(self, now: float) -> None:

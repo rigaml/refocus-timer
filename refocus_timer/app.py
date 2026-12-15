@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
+from math import floor
 from time import monotonic
 import tkinter as tk
 from tkinter import font, messagebox, ttk
@@ -15,11 +16,11 @@ from .options import DISPLAY_BACKGROUND, DISPLAY_FOREGROUND, Options, font_attri
 from .report import Report
 from .settings import ASSETS, Position, Settings, SettingsStore, color_hex
 from .soundtrack import SoundError, Soundtrack
-from .tasks import BREAK_TASK, EMPTY_TASK, TASKS_FILE, Session, SessionLog, TaskList, worth_keeping
+from .tasks import BREAK_TASK, TASKS_FILE, Session, SessionLog, TaskList, add_note, worth_keeping
 from .timer import MAX_DURATION, State, Timer, format_time
 from .windows import (
-    GetDoubleClickTime, SetForegroundWindow, Tray, cursor_position, disable_maximize_button,
-    minimum_caption_width, move_window, pointer_over_window, resize_client, window_bounds,
+    MOD_ALT, MOD_CONTROL, GetDoubleClickTime, HotKeys, SetForegroundWindow, Tray, cursor_position,
+    disable_maximize_button, minimum_caption_width, move_window, pointer_over_window, resize_client, window_bounds,
     window_dpi, window_handle, window_monitor, work_area,
 )
 
@@ -41,9 +42,11 @@ BREAK_COLOR = "#4fc3f7"  # The clock while a break is timed
 AUDIO_CHECK_SECONDS = 0.5  # How often to check whether other programs play sound
 SNAPSHOT_SECONDS = 30  # How often a running session is saved for recovery after a crash
 PLACEHOLDER = "First tiny step…"
-# Font sizes beside the clock, in fifths of the clock size. The two lines together are about
-# as tall as the clock.
-ELAPSED_FIFTHS, OVERRUN_FIFTHS = 3, 2
+TASK_PROMPT = "Select"  # Shown in grey while no task is selected
+# Font size of the elapsed and since-stopped times, in fifths of the clock size. The two
+# lines together are a little shorter than the clock.
+SMALL_FIFTHS = 2
+TIME_BAR_PIXELS = 4  # Height of the time-remaining bar at the starting DPI
 PREVIOUS_DEFAULT_SIZE = (324, 212)
 
 
@@ -84,6 +87,8 @@ class RefocusTimer:
         self._audio_checked = float("-inf")
         self.options = None
         self.report = None
+        self.note = None
+        self.hotkeys = None
         self.alarm = None
         self.tray = None
         self.compact = False
@@ -100,7 +105,11 @@ class RefocusTimer:
         self._clock_measurements: dict[tuple[int, str], tuple[int, int]] = {}
         self._time_text = tk.StringVar(root)
         self._elapsed_text = tk.StringVar(root)
-        self._overrun_text = tk.StringVar(root, "0")
+        self._overrun_text = tk.StringVar(root, " 0")  # A space keeps it apart from the clock digits
+        self._stopped_text = tk.StringVar(root)
+        self._stopped_since: float | None = None  # When the timer last stopped running
+        self._tracked_sessions = 0
+        self._bar_length = None
         self._elapsed_warning = False
         self._entry_text = tk.StringVar(root, str(settings.duration))
         self.tasks = TaskList(store.path.parent / TASKS_FILE)
@@ -110,7 +119,8 @@ class RefocusTimer:
         self._snapshot_time = 0.0
         self._now = datetime.now
         self._monotonic = monotonic
-        self._task_text = tk.StringVar(root, settings.last_task if settings.show_tasks and settings.last_task else EMPTY_TASK)
+        last_task = settings.last_task if settings.last_task != "<empty>" else ""  # Older settings files
+        self._task_text = tk.StringVar(root, last_task if settings.show_tasks and last_task else TASK_PROMPT)
         self._comment_text = tk.StringVar(root)
         self._since_break_text = tk.StringVar(root)
         self.on_break = False
@@ -159,6 +169,7 @@ class RefocusTimer:
         except OSError:
             # The main window remains usable if Explorer has no notification area.
             pass
+        self._sync_hotkeys()
         self._render(force=True)
         self.entry.focus_set()
         self.entry.selection_range(0, "end")
@@ -172,7 +183,6 @@ class RefocusTimer:
         frame.pack(fill="both", expand=True)
         self._clock_font = font.Font(self.root)
         self._elapsed_font = font.Font(self.root)
-        self._overrun_font = font.Font(self.root)
         self._measure_font = font.Font(self.root)
         self._clock_area = ttk.Frame(frame)
         self._clock_area.pack_propagate(False)
@@ -181,20 +191,28 @@ class RefocusTimer:
             self._clock_area, textvariable=self._time_text, font=self._clock_font,
             borderwidth=0, highlightthickness=0, padx=CLOCK_PADDING, pady=CLOCK_PADDING,
         )
-        self._display.pack(side="left", fill="both", expand=True)
-        # Elapsed session time, with the number of automatic restarts beneath it.
+        # A thin bar beneath the clock shrinks as the countdown runs.
+        self._time_bar = tk.Canvas(self._clock_area, height=TIME_BAR_PIXELS, borderwidth=0, highlightthickness=0)
+        self._time_bar.bind("<Configure>", lambda event: self._draw_time_bar(force=True))
+        # Right of the clock: the number of automatic restarts at the clock's size, then the
+        # elapsed session time with the time since the timer stopped beneath it.
         self._elapsed_column = tk.Frame(self._clock_area, borderwidth=0, highlightthickness=0)
         self._elapsed_display = tk.Label(
             self._elapsed_column, textvariable=self._elapsed_text, font=self._elapsed_font,
             borderwidth=0, highlightthickness=0, padx=CLOCK_PADDING, pady=0,
         )
-        self._overrun_display = tk.Label(
-            self._elapsed_column, textvariable=self._overrun_text, font=self._overrun_font,
+        self._stopped_display = tk.Label(
+            self._elapsed_column, textvariable=self._stopped_text, font=self._elapsed_font,
             borderwidth=0, highlightthickness=0, padx=CLOCK_PADDING, pady=0,
+        )
+        # Wide enough for two digits, so the layout does not shift when the count reaches 10.
+        self._overrun_display = tk.Label(
+            self._clock_area, textvariable=self._overrun_text, font=self._clock_font, width=3, anchor="w",
+            borderwidth=0, highlightthickness=0, padx=0, pady=CLOCK_PADDING,
         )
         # Equal extra space above and below keeps the pair centered beside the clock.
         self._elapsed_display.pack(side="top", expand=True, anchor="s", pady=(CLOCK_PADDING, 0))
-        self._overrun_display.pack(side="top", expand=True, anchor="n", pady=(0, CLOCK_PADDING))
+        self._stopped_display.pack(side="top", expand=True, anchor="n", pady=(0, CLOCK_PADDING))
 
         self._controls = ttk.Frame(frame, padding=(0, 3, 0, 0))
         self._controls.pack(fill="x")
@@ -203,15 +221,15 @@ class RefocusTimer:
         self._buttons.pack(anchor="e")
         self._sync_task_line()
         self._since_break = ttk.Label(self._buttons, textvariable=self._since_break_text)
-        self._since_break.pack(side="left", padx=(0, 6))
+        self._since_break.pack(side="left", padx=(0, 4))
+        self._break_button = ttk.Button(self._buttons, text="Break", width=9, command=self.take_break)
+        self._break_button.pack(side="left", padx=(0, 6))
         validation = (self.root.register(self._valid_keystroke), "%P")
         self.entry = ttk.Spinbox(
             self._buttons, from_=0, to=MAX_DURATION, increment=5, width=5,
             textvariable=self._entry_text, validate="key", validatecommand=validation,
         )
         self.entry.pack(side="left", padx=(0, 3))
-        self._break_button = ttk.Button(self._buttons, text="Break", width=9, command=self.take_break)
-        self._break_button.pack(side="left", padx=(0, 3))
         self._control_images = {
             name: tk.PhotoImage(master=self.root, file=IMAGES / f"control_{icon}.png")
             for name, icon in (("Start", "play"), ("Pause", "pause"), ("Reset", "stop"))
@@ -231,7 +249,11 @@ class RefocusTimer:
         )
         self._menu_button.pack(side="left")
 
-        for display in (self._display, self._elapsed_column, self._elapsed_display, self._overrun_display):
+        self._display.pack(side="left", fill="both", expand=True)
+        for display in (
+            self._display, self._elapsed_column, self._elapsed_display, self._stopped_display,
+            self._overrun_display, self._time_bar,
+        ):
             display.bind("<Button-1>", self._schedule_click)
             display.bind("<Double-Button-1>", self._double_click)
             display.bind("<Button-3>", self._display_menu)
@@ -245,44 +267,64 @@ class RefocusTimer:
         )
         self._task.pack(side="left", padx=(0, 3))
         self._task.bind("<<ComboboxSelected>>", self._task_selected)
+        # The prompt is grey, like the hint in an empty field.
+        style = ttk.Style(self.root)
+        style.map("Prompt.TCombobox", foreground=[("readonly", "SystemGrayText")])
+        self._task_text.trace_add("write", self._sync_task_prompt)
+        self._sync_task_prompt()
         self._comment = ttk.Combobox(line, textvariable=self._comment_text, width=8)
         self._comment.pack(side="left", fill="x", expand=True)
-        # Enter leaves the field and starts or pauses the timer. Escape only leaves it.
-        for key in ("<Return>", "<KP_Enter>"):
-            self._comment.bind(key, lambda event: self.root.focus_set())
-        self._comment.bind("<Escape>", lambda event: (self.root.focus_set(), "break")[1])
-        self._placeholder = tk.Label(
-            self._comment, text=PLACEHOLDER, background="SystemWindow", foreground="SystemGrayText",
-            borderwidth=0, padx=0, pady=0,
-        )
-        self._placeholder.bind("<Button-1>", lambda event: self._comment.focus_set())
-        for event in ("<FocusIn>", "<FocusOut>"):
-            self._comment.bind(event, self._sync_placeholder, add=True)
-        self._comment_text.trace_add("write", self._sync_placeholder)
+        self._placeholder = self._add_placeholder(self._comment, self._comment_text, PLACEHOLDER)
         self._load_tasks()
         self._refresh_comments()
-        self._sync_placeholder()
+
+    def _add_placeholder(self, field, variable: tk.StringVar, text: str) -> tk.Label:
+        """Grey text in an empty field that does not have the focus.
+
+        Enter in the field leaves it and starts or pauses the timer. Escape only leaves it.
+        """
+        for key in ("<Return>", "<KP_Enter>"):
+            field.bind(key, lambda event: self.root.focus_set())
+        field.bind("<Escape>", lambda event: (self.root.focus_set(), "break")[1])
+        label = tk.Label(
+            field, text=text, background="SystemWindow", foreground="SystemGrayText",
+            borderwidth=0, padx=0, pady=0,
+        )
+        label.bind("<Button-1>", lambda event: field.focus_set())
+
+        def sync(*_):
+            if variable.get() or self.root.tk.call("focus") == str(field):
+                label.place_forget()
+            else:
+                label.place(x=4, rely=0.5, anchor="w")
+
+        for event in ("<FocusIn>", "<FocusOut>"):
+            field.bind(event, sync, add=True)
+        variable.trace_add("write", sync)
+        sync()
+        return label
 
     def _load_tasks(self) -> None:
-        """Read the task list again when the dropdown opens, in case the file was edited."""
-        self._task.configure(values=(EMPTY_TASK,) + self.tasks.load())
+        """Read the task list again when the dropdown opens, in case the file was edited.
+        The blank first entry clears the task."""
+        self._task.configure(values=("",) + self.tasks.load())
+
+    def _sync_task_prompt(self, *_) -> None:
+        if not self._task_text.get():
+            self._task_text.set(TASK_PROMPT)  # Calls this again
+            return
+        self._task.configure(style="Prompt.TCombobox" if self._task_text.get() == TASK_PROMPT else "TCombobox")
 
     def _refresh_comments(self) -> None:
         self._comment.configure(values=self.log.comments())
 
-    def _sync_placeholder(self, *_) -> None:
-        focused = self.root.tk.call("focus") == str(self._comment)
-        if self._comment_text.get() or focused:
-            self._placeholder.place_forget()
-        else:
-            self._placeholder.place(x=4, rely=0.5, anchor="w")
-
     def _sync_task_line(self) -> None:
         if self.settings.show_tasks:
-            self._task_line.pack(fill="x", pady=(0, 3), before=self._buttons)
+            place = {"before": self._buttons} if self._buttons.winfo_manager() else {}
+            self._task_line.pack(fill="x", pady=(0, 3), **place)
         else:
             self._task_line.pack_forget()
-            self._task_text.set(EMPTY_TASK)
+            self._task_text.set(TASK_PROMPT)
             self._remember_task()
 
     def _task_selected(self, _event) -> None:
@@ -295,9 +337,9 @@ class RefocusTimer:
 
     @property
     def current_task(self) -> str:
-        """The selected task, or an empty string for <empty> or a hidden task line."""
+        """The selected task, or an empty string when none is selected or the task line is hidden."""
         task = self._task_text.get()
-        return "" if task == EMPTY_TASK or not self.settings.show_tasks else task
+        return "" if task == TASK_PROMPT or not self.settings.show_tasks else task
 
     @property
     def _session_task(self) -> str:
@@ -336,17 +378,14 @@ class RefocusTimer:
             self._last_break_end = self._now()
 
     def _since_break_label(self) -> str:
-        if self.on_break:
-            return "On break"
+        """The time since today's last break, or since today's first session, beside the Break button."""
         today = self._now().date()
         since = next(
             (moment for moment in (self._last_break_end, self._day_start) if moment and moment.date() == today),
             None,
         )
-        if since is None:
-            return ""
-        seconds = max(0, int((self._now() - since).total_seconds()))
-        return f"Since break {format_time(seconds, hide_seconds=True)}"
+        seconds = 0 if since is None or self.on_break else max(0, int((self._now() - since).total_seconds()))
+        return f"{format_time(seconds, hide_seconds=True)} since"
 
     def _follow_session(self) -> None:
         """Start, pause, resume, or end the timed session to follow the timer."""
@@ -354,12 +393,22 @@ class RefocusTimer:
         previous, self._tracked_state = self._tracked_state, state
         if state is previous:
             return
+        if state in (State.READY, State.FINISHED) and previous in (State.RUNNING, State.PAUSED):
+            self._stopped_since = self._monotonic()
+        elif state is State.RUNNING:
+            self._stopped_since = None
         if state is State.READY:
             self._end_session()
             return
+        if state is State.RUNNING and self.timer.sessions != self._tracked_sessions:
+            # A Start after a finished countdown begins a new session, like one after a reset.
+            self._tracked_sessions = self.timer.sessions
+            self._end_session()
         if state is State.RUNNING:
             if self.session is None:
-                self.session = Session(self._now(), self._monotonic())
+                # The countdown's set duration is the estimate the report compares with the time taken.
+                planned = "" if self.timer.stopwatch else str(max(1, round(self.timer.preset / 60)))
+                self.session = Session(self._now(), self._monotonic(), planned)
                 if self._day_start is None or self._day_start.date() != self._now().date():
                     self._day_start = self._now()
             else:
@@ -373,7 +422,7 @@ class RefocusTimer:
             self._snapshot_time = self._monotonic()
             self.log.save_active(self.session.snapshot(
                 self._now(), self._snapshot_time, self._session_task,
-                "" if self.on_break else self._comment_text.get(),
+                *(("", "") if self.on_break else (self._comment_text.get(), self.session.planned)),
             ))
 
     def _end_session(self) -> None:
@@ -382,7 +431,8 @@ class RefocusTimer:
         if session is None:
             return
         record = session.record(
-            self._now(), self._monotonic(), self._session_task, "" if self.on_break else self._comment_text.get(),
+            self._now(), self._monotonic(), self._session_task,
+            *(("", "") if self.on_break else (self._comment_text.get(), session.planned)),
         )
         self.log.save_active(None)
         if not worth_keeping(record, self.settings.min_record_minutes):
@@ -407,6 +457,7 @@ class RefocusTimer:
             ("<Control-q>", self.close), ("<Control-s>", self.save),
             ("<Control-t>", self.show_options), ("<Control-m>", self.toggle_compact),
             ("<Control-b>", self.take_break), ("<Control-d>", self.show_report),
+            ("<Control-n>", self.show_note),
             ("<Escape>", self.close),
         ):
             self.root.bind(shortcut, partial(self._key_action, action))
@@ -510,6 +561,8 @@ class RefocusTimer:
         # countdown expiry, the end of a WAV or music track, and the pointer leaving the window.
         if self.tray:
             self.tray.dispatch()
+        if self.hotkeys:
+            self.hotkeys.dispatch()
         if self._closing:
             return
         if self.timer.advance():
@@ -544,15 +597,17 @@ class RefocusTimer:
         clock_width_changed = len(time_text) != len(self._time_text.get())
         if self.settings.show_elapsed:
             session_seconds = self.timer.session_seconds
+            stopped = 0 if self._stopped_since is None else floor(self._monotonic() - self._stopped_since)
             for variable, text in (
                 (self._elapsed_text, format_time(session_seconds, self.settings.hide_seconds)),
-                (self._overrun_text, str(self.timer.overruns)),
+                (self._stopped_text, format_time(stopped, self.settings.hide_seconds)),
+                (self._overrun_text, f" {self.timer.overruns}"),
             ):
                 previous = variable.get()
                 if text != previous:
                     variable.set(text)
                     clock_width_changed |= len(text) != len(previous)
-            self._show_elapsed_warning(session_seconds > self.settings.elapsed_limit * 60)
+            self._show_elapsed_warning(self.timer.overruns >= self.settings.red_after_restarts)
         if state is State.RUNNING:
             caption = f"{time_text} - {TITLE}"
         elif self.on_break:
@@ -568,8 +623,28 @@ class RefocusTimer:
             self.root.title(caption)
         if clock_width_changed:
             self._fit_clock()
+        self._draw_time_bar()
         if self.tray:
             self.tray.update(state, caption.removesuffix(f" - {TITLE}"))
+
+    def _draw_time_bar(self, *, force: bool = False) -> None:
+        """Draw the part of the countdown that is left, in the clock color."""
+        bar = self._time_bar
+        width = bar.winfo_width()
+        timer = self.timer
+        if not self.settings.show_time_bar or self.on_break or timer.stopwatch or timer.state is State.READY:
+            length = 0
+        else:
+            length = round(width * timer.seconds / max(1, timer.duration))
+        if length == self._bar_length and not force:
+            return
+        self._bar_length = length
+        bar.delete("all")
+        if length:
+            bar.create_rectangle(
+                0, 0, length, bar.winfo_height(), width=0,
+                fill=color_hex(self.settings.font_color, DISPLAY_FOREGROUND),
+            )
 
     def _show_break(self, on_break: bool) -> None:
         """Color the clock and relabel the Break button while a break is timed."""
@@ -725,6 +800,7 @@ class RefocusTimer:
             ("End break" if self.on_break else "Take a break", self.take_break, "Ctrl+B"),
             None,
             ("Show controls" if self.compact else "Compact mode", self.toggle_compact, "Ctrl+M"),
+            ("Note a thought…", self.show_note, "Ctrl+N"),
             ("Time report…", self.show_report, "Ctrl+D"),
             ("Options…", self.show_options, "Ctrl+T"),
             ("Save settings", self.save, "Ctrl+S"),
@@ -767,7 +843,8 @@ class RefocusTimer:
                 ("Show Refocus Timer", self.show_window),
                 (self._toggle_button.cget("text"), self.toggle), ("Reset", self.reset),
                 ("End break" if self.on_break else "Take a break", self.take_break),
-                ("Time report…", self.show_report), ("Options…", self.show_options), None,
+                ("Note a thought…", self.show_note), ("Time report…", self.show_report),
+                ("Options…", self.show_options), None,
                 ("About", self.show_about), ("Exit", self.close),
             ),
         )
@@ -798,7 +875,10 @@ class RefocusTimer:
             self._full_size = (self.root.winfo_width(), self.root.winfo_height())
             if self.compact:
                 # The size the window has with its controls, around the clock as it is now.
-                self._full_size = (self._full_size[0], self._full_size[1] + self._controls.winfo_reqheight())
+                self._full_size = (
+                    self._full_size[0],
+                    self._full_size[1] - self._visible_controls_height() + self._full_controls_height(),
+                )
 
     def _restore_size(self, size: tuple[int, int]) -> None:
         min_width, min_height = self.root.minsize()
@@ -837,20 +917,37 @@ class RefocusTimer:
     def _apply_appearance(self) -> None:
         settings = self.settings
         self.root.attributes("-topmost", settings.always_on_top)
-        for clock_font in (self._clock_font, self._elapsed_font, self._overrun_font):
+        for clock_font in (self._clock_font, self._elapsed_font):
             clock_font.configure(**font_attributes(settings.font_name, clock_font.cget("size"), settings.font_style))
         self._measure_font.configure(**font_attributes(settings.font_name, -MIN_CLOCK_PIXELS, settings.font_style))
         self._clock_measurements.clear()
         bg = color_hex(settings.background_color, DISPLAY_BACKGROUND)
         fg = color_hex(settings.font_color, DISPLAY_FOREGROUND)
         self._display.configure(background=bg, foreground=BREAK_COLOR if self.on_break else fg)
-        for widget in (self._elapsed_column, self._elapsed_display, self._overrun_display):
+        for widget in (
+            self._elapsed_column, self._elapsed_display, self._stopped_display, self._overrun_display, self._time_bar,
+        ):
             widget.configure(background=bg)
+        self._stopped_display.configure(foreground=fg)
         self._show_elapsed_warning(self._elapsed_warning, force=True)
-        if settings.show_elapsed:
-            self._elapsed_column.pack(side="right", fill="y")
+        if settings.show_time_bar:
+            self._time_bar.pack(side="bottom", fill="x", before=self._display)
         else:
-            self._elapsed_column.pack_forget()
+            self._time_bar.pack_forget()
+        self._elapsed_column.pack_forget()
+        self._overrun_display.pack_forget()
+        self._display.pack_forget()
+        if settings.show_elapsed:
+            # The count follows the clock digits closely; the small times stay at the right edge.
+            self._elapsed_column.pack(side="right", fill="y")
+            # Any spare width goes left of the digits, so the count stays beside them.
+            self._display.configure(anchor="e")
+            self._display.pack(side="left", fill="both", expand=True)
+            self._overrun_display.pack(side="left", fill="y")
+        else:
+            self._display.configure(anchor="center")
+            self._display.pack(fill="both", expand=True)
+        self._draw_time_bar(force=True)
         width, height = self._clock_size(-MIN_CLOCK_PIXELS)
         self._clock_area.configure(width=width, height=height)
         self.root.update_idletasks()
@@ -869,7 +966,7 @@ class RefocusTimer:
         return self._clock_measurements[key]
 
     def _show_elapsed_warning(self, warning: bool, *, force: bool = False) -> None:
-        """Color the elapsed time and overrun count red once the session passes the limit."""
+        """Color the elapsed time and restart count red once the session passes the limit."""
         if warning == self._elapsed_warning and not force:
             return
         self._elapsed_warning = warning
@@ -889,15 +986,14 @@ class RefocusTimer:
         width, height = self._measure_clock(size, self._time_text.get())
         padding = 2 * CLOCK_PADDING
         if self.settings.show_elapsed:
-            elapsed_width, elapsed_height = self._measure_clock(
-                self._scaled_size(size, ELAPSED_FIFTHS), self._elapsed_text.get(),
-            )
-            overrun_width, overrun_height = self._measure_clock(
-                self._scaled_size(size, OVERRUN_FIFTHS), self._overrun_text.get(),
-            )
-            width += max(elapsed_width, overrun_width) + padding
-            height = max(height, elapsed_height + overrun_height)
-        return width + padding, height + padding
+            small = self._scaled_size(size, SMALL_FIFTHS)
+            elapsed_width, elapsed_height = self._measure_clock(small, self._elapsed_text.get())
+            stopped_width, stopped_height = self._measure_clock(small, self._stopped_text.get())
+            overrun_width, _ = self._measure_clock(size, "000")
+            width += overrun_width + padding + max(elapsed_width, stopped_width) + padding
+            height = max(height, elapsed_height + stopped_height)
+        bar = TIME_BAR_PIXELS if self.settings.show_time_bar else 0
+        return width + padding, height + padding + bar
 
     def _default_clock_area(self) -> tuple[int, int]:
         width, height = self._clock_size(DEFAULT_CLOCK_POINTS)
@@ -921,10 +1017,8 @@ class RefocusTimer:
         size = -max(1, high)
         if size != self._clock_font.cget("size"):
             self._clock_font.configure(size=size)
-        if self.settings.show_elapsed:
-            for side_font, fifths in ((self._elapsed_font, ELAPSED_FIFTHS), (self._overrun_font, OVERRUN_FIFTHS)):
-                if self._scaled_size(size, fifths) != side_font.cget("size"):
-                    side_font.configure(size=self._scaled_size(size, fifths))
+        if self.settings.show_elapsed and self._scaled_size(size, SMALL_FIFTHS) != self._elapsed_font.cget("size"):
+            self._elapsed_font.configure(size=self._scaled_size(size, SMALL_FIFTHS))
 
     def _update_minimum_size(self) -> None:
         widget_id = self.root.winfo_id()
@@ -945,7 +1039,7 @@ class RefocusTimer:
         # The combobox popup is a Tcl window with no corresponding Tkinter widget.
         if self.root.tk.call("grab", "current", self.root):
             return
-        # Keep the controls while the comment is being typed. Enter or Escape leaves the field.
+        # Keep the controls while a field is being typed in. Enter or Escape leaves it.
         if not self.compact and self.root.tk.call("focus") == str(self._comment):
             return
         inside = pointer_over_window(self.root.winfo_id())
@@ -967,29 +1061,118 @@ class RefocusTimer:
         # gave it by resizing the window in either mode. Only the controls come and go.
         width = self.root.winfo_width()
         clock_height = self._clock_area.winfo_height() + 2 * WINDOW_PADDING
-        size = (width, clock_height if compact else clock_height + self._controls.winfo_reqheight())
         self.compact = compact
         if compact:
             self._full_focus = self.root.focus_lastfor()
-            self._controls.pack_forget()
+        self._layout_controls()
+        if compact:
             self.root.focus_set()
-        else:
-            self._controls.pack(fill="x")
         self.root.update_idletasks()
         self._update_minimum_size()
-        self._restore_size(size)
+        self._restore_size((width, clock_height + self._visible_controls_height()))
         if not compact and self._full_focus is not None:
             self._full_focus.focus_set()
+
+    def _keep_task_line(self) -> bool:
+        """Whether compact mode keeps the task line, as a reminder of the task."""
+        return self.settings.show_tasks and self.settings.compact_tasks
+
+    def _layout_controls(self) -> None:
+        """Show the controls in full mode. Compact mode keeps only the task line, if anything."""
+        if self.compact and not self._keep_task_line():
+            self._controls.pack_forget()
+        elif not self._controls.winfo_manager():
+            self._controls.pack(fill="x")
+        if self.compact and self._keep_task_line():
+            self._buttons.pack_forget()
+        elif not self._buttons.winfo_manager():
+            self._buttons.pack(anchor="e")
+
+    def _full_controls_height(self) -> int:
+        height = self._controls.winfo_reqheight()
+        if not self._buttons.winfo_manager():
+            height += self._buttons.winfo_reqheight()
+        return height
+
+    def _visible_controls_height(self) -> int:
+        return self._controls.winfo_reqheight() if self._controls.winfo_manager() else 0
 
     def _resize_controls(self, change) -> None:
         """Make a change to the controls, growing or shrinking the window so the clock keeps its size."""
         clock_height = self._clock_area.winfo_height() + 2 * WINDOW_PADDING
         change()
-        if self.compact or self.root.state() != "normal":
+        self._layout_controls()
+        if self.root.state() != "normal":
             return
         self.root.update_idletasks()
         self._update_minimum_size()
-        self._restore_size((self.root.winfo_width(), clock_height + self._controls.winfo_reqheight()))
+        self._restore_size((self.root.winfo_width(), clock_height + self._visible_controls_height()))
+
+    def _sync_hotkeys(self) -> None:
+        """Register Ctrl+Alt+P and Ctrl+Alt+N for every program, or release them."""
+        if self.hotkeys:
+            self.hotkeys.close()
+            self.hotkeys = None
+        self.hotkey_conflicts = []
+        if not self.settings.global_hotkeys:
+            return
+        try:
+            self.hotkeys = HotKeys()
+        except OSError:
+            return
+        for name, key, action in (("Ctrl+Alt+P", 0x50, self.toggle), ("Ctrl+Alt+N", 0x4E, self.show_note)):
+            if not self.hotkeys.register(MOD_CONTROL | MOD_ALT, key, action):
+                self.hotkey_conflicts.append(name)
+
+    def show_note(self) -> None:
+        """A small box to write down a stray thought and get back to the task."""
+        if self.note:
+            self._bring_forward(self.note)
+            return
+        box = self.note = tk.Toplevel(self.root)
+        box.withdraw()
+        box.title("Note a thought")
+        box.resizable(False, False)
+        box.attributes("-topmost", True)
+        body = ttk.Frame(box, padding=12)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Write it down now and get back to your task.").pack(anchor="w")
+        text = tk.StringVar(box)
+        entry = ttk.Entry(body, textvariable=text, width=48)
+        entry.pack(fill="x", pady=8)
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x")
+
+        def close(*_):
+            self.note = None
+            box.destroy()
+
+        def save(*_):
+            note = text.get().strip()
+            if note:
+                try:
+                    add_note(self.store.path.parent, self._now(), note, self.current_task)
+                except OSError as error:
+                    messagebox.showerror("Refocus Timer Notes", str(error), parent=box)
+                    return
+            close()
+
+        ttk.Button(buttons, text="Cancel", command=close).pack(side="right")
+        ttk.Button(buttons, text="Save", command=save).pack(side="right", padx=8)
+        box.protocol("WM_DELETE_WINDOW", close)
+        for key in ("<Return>", "<KP_Enter>"):
+            box.bind(key, save)
+        box.bind("<Escape>", close)
+        box.update_idletasks()
+        x, y = cursor_position()
+        box.geometry(f"+{max(0, x - box.winfo_reqwidth() // 2)}+{max(0, y - box.winfo_reqheight() // 2)}")
+        self._bring_forward(box)
+        entry.focus_force()
+
+    def _bring_forward(self, window: tk.Toplevel) -> None:
+        window.deiconify()
+        window.lift()
+        SetForegroundWindow(window_handle(window.winfo_id()))
 
     def show_report(self) -> None:
         if self.alarm:
@@ -1001,8 +1184,32 @@ class RefocusTimer:
         else:
             self.show_window()
             self.report = Report(self.root, self.log, lambda: self._now(), self._report_closed)
+            self.report.withdraw()
             self.report.attributes("-topmost", self.settings.always_on_top)
+            self._place_beside_timer(self.report)
+            self.report.deiconify()
             self.report.focus_set()
+
+    def _place_beside_timer(self, window: tk.Toplevel) -> None:
+        """Open a window next to the timer, on the timer's monitor: right of it if it fits,
+        otherwise left of it, kept inside the work area."""
+        window.update_idletasks()
+        width, height = window.winfo_reqwidth(), window.winfo_reqheight()
+        timer = window_bounds(self.root.winfo_id())
+        area = work_area((timer.left + timer.right) // 2, (timer.top + timer.bottom) // 2)
+        if area is None:
+            return
+        gap = 8
+        # Leave room for the frame and caption the window manager adds around the content.
+        frame_width, frame_height = width + 16, height + 40
+        if timer.right + gap + frame_width <= area.right:
+            x = timer.right + gap
+        elif timer.left - gap - frame_width >= area.left:
+            x = timer.left - gap - frame_width
+        else:
+            x = area.right - frame_width
+        y = min(max(timer.top, area.top), area.bottom - frame_height)
+        window.geometry(f"+{max(x, area.left)}+{max(y, area.top)}")
 
     def _report_closed(self) -> None:
         self.report = None
@@ -1018,6 +1225,7 @@ class RefocusTimer:
                 self.root, self.settings, self.store, self.apply_settings,
                 self._preview, self._options_closed, self.sound.set_music_volume,
             )
+            self._place_beside_timer(self.options)
             self.options.show()
 
     def _preview(self, key: str, settings: Settings, parent) -> None:
@@ -1029,11 +1237,15 @@ class RefocusTimer:
 
     def apply_settings(self, settings: Settings) -> None:
         changed_units = settings.seconds_mode != self.settings.seconds_mode
-        changed_tasks = settings.show_tasks != self.settings.show_tasks
+        changed_tasks = (settings.show_tasks, settings.compact_tasks) != (
+            self.settings.show_tasks, self.settings.compact_tasks,
+        )
         self.settings = replace(settings, last_task=self.settings.last_task)
         self.sound.set_music_volume(settings.music_volume)
         if changed_tasks:
             self._resize_controls(self._sync_task_line)
+        if settings.global_hotkeys != bool(self.hotkeys):
+            self._sync_hotkeys()
         if changed_units:
             self._set_preset(self._duration)
         self._render(force=True)
@@ -1084,4 +1296,6 @@ class RefocusTimer:
             self.save()
         if self.tray:
             self.tray.close()
+        if self.hotkeys:
+            self.hotkeys.close()
         self.root.destroy()

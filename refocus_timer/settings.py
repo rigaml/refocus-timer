@@ -21,7 +21,10 @@ APP_DIR = (
 )
 INI_NAME = "refocus_timer.ini"
 LEGACY_INI_NAME = "snaptimer.ini"  # Used before the app was renamed from SnapTimer
-RESTART_FRACTIONS = ("None", "1/2", "1/3", "1/4", "1/5")
+# Each automatic restart lasts this share of the previous run. 1 repeats the full duration.
+RESTART_FRACTIONS = ("0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1")
+DIVISOR_FRACTIONS = ("1", "0.5", "0.3", "0.3", "0.2")  # The older RestartDivisor setting, 1 to 5
+MAX_RED_AFTER_RESTARTS = 10
 NO_COLOR = 0x1FFFFFFF  # Lazarus clNone. Colors outside 0–0xFFFFFF use the display default.
 
 
@@ -49,11 +52,13 @@ class Settings:
     auto_start: bool = False
     hide_seconds: bool = False
     show_elapsed: bool = True
-    elapsed_limit: int = 30  # Minutes before the elapsed clock turns red
+    red_after_restarts: int = 3  # Automatic restarts before the count and elapsed time turn red
+    show_time_bar: bool = True
+    global_hotkeys: bool = True  # Ctrl+Alt+P starts or pauses and Ctrl+Alt+N writes a note from any program
     click_time: bool = True
     double_click_time: bool = True
     auto_restart: bool = True
-    restart_fraction: str = "None"
+    restart_fraction: str = "0.5"
     loop_audio: bool = True
     ticking: bool = False
     auto_save: bool = True
@@ -72,6 +77,7 @@ class Settings:
     run_app_enabled: bool = False
 
     show_tasks: bool = True
+    compact_tasks: bool = True  # Keep the task line in compact mode as a reminder
     last_task: str = ""  # Selected again at startup. Empty is the <empty> task.
     min_record_minutes: int = 1  # Shorter sessions are not added to the log.
 
@@ -106,7 +112,8 @@ INI_KEYS = {
         "duration": "Minutes", "always_on_top": "AlwaysOnTop",
         "minimize_to_tray": "MinToTray", "auto_start": "AutoStart",
         "hide_seconds": "HideSeconds", "show_elapsed": "ShowElapsed",
-        "elapsed_limit": "ElapsedLimit", "click_time": "ClickTime",
+        "red_after_restarts": "RedAfterRestarts", "show_time_bar": "ShowTimeBar",
+        "global_hotkeys": "GlobalHotkeys", "click_time": "ClickTime",
         "double_click_time": "DoubleClickTime", "auto_restart": "AutoRestart",
         "restart_fraction": "RestartFraction",
         "loop_audio": "LoopAudio", "ticking": "TickingEnabled",
@@ -121,7 +128,7 @@ INI_KEYS = {
         "run_app": "RunApp", "run_app_enabled": "RunAppEnabled",
     },
     "Tasks": {
-        "show_tasks": "ShowTasks", "last_task": "LastTask", "min_record_minutes": "MinRecordMinutes",
+        "show_tasks": "ShowTasks", "compact_tasks": "CompactTasks", "last_task": "LastTask", "min_record_minutes": "MinRecordMinutes",
     },
     "Placement": {
         "width": "WinWidth", "height": "WinHeight", "x": "WinLeft",
@@ -138,11 +145,18 @@ def parse_restart_fraction(value: str) -> Fraction:
     text = value.strip()
     if text.casefold() == "none":
         return Fraction(1)
-    if text in RESTART_FRACTIONS or re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", text):
+    if re.fullmatch(r"1/[2-5]", text) or re.fullmatch(r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", text):
         fraction = Fraction(text)
         if 0 < fraction <= 1:
             return fraction
-    raise ValueError("Choose a preset or enter a decimal greater than 0 and at most 1.")
+    raise ValueError("Choose a decimal greater than 0 and at most 1.")
+
+
+def nearest_restart_fraction(value: str) -> str:
+    """The choice in RESTART_FRACTIONS nearest to a saved value, such as 1/3 or None from older versions.
+    Raise ValueError if the value is not a fraction."""
+    tenths = min(10, max(1, int(parse_restart_fraction(value) * 10 + Fraction(1, 2))))  # Halves round up
+    return RESTART_FRACTIONS[tenths - 1]
 
 
 def color_hex(value: int, fallback: str) -> str:
@@ -204,13 +218,13 @@ class SettingsStore:
             if source is None:
                 continue
             options = {key.casefold(): value for key, value in ini.items(source)}
-            if section == "Main" and "restartfraction" not in options:
+            if section == "Main" and "restartfraction" not in options and "restartdivisor" in options:
                 try:
                     divisor = int(options.get("restartdivisor", "1"))
                 except ValueError:
                     divisor = 1
-                if 1 <= divisor <= len(RESTART_FRACTIONS):
-                    values["restart_fraction"] = RESTART_FRACTIONS[divisor - 1]
+                if 1 <= divisor <= len(DIVISOR_FRACTIONS):
+                    values["restart_fraction"] = DIVISOR_FRACTIONS[divisor - 1]
             for field, key in keys.items():
                 raw = options.get(key.casefold())
                 if raw is None:
@@ -227,7 +241,7 @@ class SettingsStore:
                     continue
 
         limits = {
-            "duration": (0, MAX_DURATION), "elapsed_limit": (1, MAX_DURATION), "position": (int(min(Position)), int(max(Position))),
+            "duration": (0, MAX_DURATION), "red_after_restarts": (1, MAX_RED_AFTER_RESTARTS), "position": (int(min(Position)), int(max(Position))),
             "width": (0, 32767), "height": (0, 32767), "font_size": (8, 96),
             "font_style": (0, 15), "x": (-32768, 32767), "y": (-32768, 32767),
             "music_volume": (0, 100), "min_record_minutes": (0, MAX_DURATION),
@@ -237,7 +251,7 @@ class SettingsStore:
             values[field] = min(high, max(low, value))
         if "restart_fraction" in values:
             try:
-                parse_restart_fraction(values["restart_fraction"])
+                values["restart_fraction"] = nearest_restart_fraction(values["restart_fraction"])
             except ValueError:
                 values["restart_fraction"] = defaults.restart_fraction
         return Settings(**values)

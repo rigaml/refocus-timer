@@ -29,9 +29,10 @@ class DesktopTests(unittest.TestCase):
         self.app = RefocusTimer(
             self.root,
             Settings(
-                duration=1, seconds_mode=True, minimize_to_tray=True,
+                duration=1, seconds_mode=True, minimize_to_tray=True, restart_fraction="1",
                 show_elapsed=False, auto_restart=False, message_enabled=True,
                 audio_file_enabled=False, music_enabled=False, loop_audio=False,
+                compact_tasks=False, global_hotkeys=False,
             ),
             self.store,
         )
@@ -57,15 +58,15 @@ class DesktopTests(unittest.TestCase):
 
         self.root.geometry("1x1")
         self.root.update()
-        self.assertLess(self.root.winfo_width(), 324)
+        self.assertLess(self.root.winfo_width(), 380)
         self.assertLess(self.root.winfo_height(), 212)
         display = self.app._display
         self.assertGreaterEqual(display.winfo_width(), display.winfo_reqwidth())
         self.assertGreaterEqual(display.winfo_height(), display.winfo_reqheight())
-        since_break, entry, break_button, toggle, reset, menu = self.app._buttons.pack_slaves()
+        since_break, break_button, entry, toggle, reset, menu = self.app._buttons.pack_slaves()
         self.assertIs(since_break, self.app._since_break)
-        self.assertIs(entry, self.app.entry)
         self.assertIs(break_button, self.app._break_button)
+        self.assertIs(entry, self.app.entry)
         self.assertTrue(break_button.winfo_ismapped())
         self.assertIs(menu, self.app._menu_button)
         for button in (toggle, reset):
@@ -202,39 +203,53 @@ class DesktopTests(unittest.TestCase):
         self.app.toggle()
         self.assertEqual(self.app._elapsed_text.get(), "00:00:00")
 
-    def test_elapsed_clock_turns_red_after_the_limit_and_counts_overruns(self):
+    def test_count_and_elapsed_time_turn_red_after_the_set_restarts(self):
         from refocus_timer.app import ELAPSED_WARNING_COLOR
 
         self.app.show_options()
         self.app.options._values["show_elapsed"].set(True)
         self.app.options._values["auto_restart"].set(True)
         self.app.options._values["message_enabled"].set(False)
-        self.app.options._elapsed_limit.set("1")
+        self.app.options._red_after.set("4")
         self.app.options._accept()
-        self.assertEqual(self.store.load().elapsed_limit, 1)
+        self.assertEqual(self.store.load().red_after_restarts, 4)
         elapsed, overruns = self.app._elapsed_display, self.app._overrun_display
+        stopped, display = self.app._stopped_display, self.app._display
         self.root.update()
-        self.assertGreaterEqual(overruns.winfo_rooty(), elapsed.winfo_rooty() + elapsed.winfo_height())
-        self.assertLess(abs(self.app._overrun_font.cget("size")), abs(self.app._elapsed_font.cget("size")))
+        # Clock, then the restart count at the clock's size, then elapsed over since-stopped.
+        self.assertGreaterEqual(overruns.winfo_rootx(), display.winfo_rootx() + display.winfo_width())
+        self.assertGreaterEqual(elapsed.winfo_rootx(), overruns.winfo_rootx() + overruns.winfo_width())
+        self.assertGreaterEqual(stopped.winfo_rooty(), elapsed.winfo_rooty() + elapsed.winfo_height())
+        self.assertEqual(str(overruns.cget("font")), str(display.cget("font")))
+        self.assertLess(abs(self.app._elapsed_font.cget("size")), abs(self.app._clock_font.cget("size")))
         normal = str(elapsed.cget("foreground"))
         self.assertNotEqual(normal, ELAPSED_WARNING_COLOR)
 
         now = 0
+        mono = {"now": 0.0}
         self.app.timer._clock = lambda: now
+        self.app._monotonic = lambda: mono["now"]
         self.app.toggle()
-        self.assertEqual(self.app._overrun_text.get(), "0")
-        for now, count in ((1, "1"), (2, "2"), (60, "3")):
+        self.assertEqual(self.app._overrun_text.get(), " 0")
+        self.assertEqual(self.app._stopped_text.get(), "00:00:00")
+        for now, count in ((1, " 1"), (2, " 2"), (60, " 3")):
             self.wait_for(lambda count=count: self.app._overrun_text.get() == count)
         self.assertEqual(str(elapsed.cget("foreground")), normal)
         now = 61
         self.wait_for(lambda: str(elapsed.cget("foreground")) == ELAPSED_WARNING_COLOR)
         self.assertEqual(str(overruns.cget("foreground")), ELAPSED_WARNING_COLOR)
-        self.assertEqual(self.app._overrun_text.get(), "4")
+        self.assertEqual(self.app._overrun_text.get(), " 4")
 
+        # Reset keeps the totals and counts the time since the timer stopped.
         self.app.reset()
-        self.assertEqual(self.app._overrun_text.get(), "4")
+        self.assertEqual(self.app._overrun_text.get(), " 4")
+        mono["now"] = 125.0
+        self.app._render()
+        self.assertEqual(self.app._stopped_text.get(), "00:02:05")
         self.app.toggle()
-        self.assertEqual(self.app._overrun_text.get(), "0")
+        self.assertEqual(self.app._overrun_text.get(), " 0")
+        self.assertEqual(self.app._elapsed_text.get(), "00:00:00")
+        self.assertEqual(self.app._stopped_text.get(), "00:00:00")
         self.assertEqual(str(elapsed.cget("foreground")), normal)
 
     def test_minimum_width_keeps_a_draggable_caption_and_minimize_button(self):
@@ -273,7 +288,7 @@ class DesktopTests(unittest.TestCase):
             if menu.type(index) == "command"
         ]
         self.assertEqual(
-            labels, ["Start", "Reset", "Take a break", "Compact mode", "Time report…", "Options…", "Save settings", "About", "Exit"],
+            labels, ["Start", "Reset", "Take a break", "Compact mode", "Note a thought…", "Time report…", "Options…", "Save settings", "About", "Exit"],
         )
         menu.invoke(0)
         self.assertEqual(self.app.timer.state, State.RUNNING)
@@ -348,20 +363,19 @@ class DesktopTests(unittest.TestCase):
         options._values["auto_restart"].set(True)
         options._values["seconds_mode"].set(False)
         self.assertFalse(fraction.instate(("disabled",)))
-        self.assertEqual(tuple(fraction.cget("values")), ("None", "1/2", "1/3", "1/4", "1/5"))
-        options._restart_fraction.set("1.5")
-        with patch("refocus_timer.options.messagebox.showerror") as error:
-            options._accept()
-        error.assert_called_once()
-        self.assertIs(self.app.options, options)
-        options._restart_fraction.set(" 0.91 ")
+        self.assertEqual(
+            tuple(fraction.cget("values")), ("0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"),
+        )
+        self.assertTrue(fraction.instate(("readonly",)))
+        self.assertEqual(options._restart_fraction.get(), "1")
+        options._restart_fraction.set("0.3")
         options._accept()
         self.assertIsNone(self.app.options)
-        self.assertEqual(self.store.load().restart_fraction, "0.91")
+        self.assertEqual(self.store.load().restart_fraction, "0.3")
         self.app.show_options()
-        self.app.options._restart_fraction.set("1/2")
+        self.app.options._restart_fraction.set("0.5")
         self.app.options._accept()
-        self.assertEqual(self.store.load().restart_fraction, "1/2")
+        self.assertEqual(self.store.load().restart_fraction, "0.5")
         self.assertEqual(self.app.timer.state, State.READY)
 
         now = 0
@@ -400,7 +414,7 @@ class DesktopTests(unittest.TestCase):
 
     def test_task_line_records_sessions_and_offers_earlier_comments(self):
         from datetime import datetime, timedelta
-        from refocus_timer.tasks import EMPTY_TASK
+        from refocus_timer.app import TASK_PROMPT
 
         clock = {"wall": datetime(2026, 12, 13, 9, 0), "mono": 0.0}
         self.app._now = lambda: clock["wall"]
@@ -413,8 +427,13 @@ class DesktopTests(unittest.TestCase):
         self.app._entry_text.set("0")  # Stopwatch, so the timer does not finish on its own
         self.root.update()
         self.assertTrue(self.app._task_line.winfo_ismapped())
-        self.assertEqual(self.app._task_text.get(), EMPTY_TASK)
-        self.assertEqual(self.app._task.cget("values")[:3], (EMPTY_TASK, "JOBS", "WORK"))
+        self.assertEqual(self.app._task_text.get(), TASK_PROMPT)
+        self.assertEqual(str(self.app._task.cget("style")), "Prompt.TCombobox")
+        self.assertEqual(self.app._task.cget("values")[:3], ("", "JOBS", "WORK"))
+        self.app._task_text.set("WORK")
+        self.assertEqual(str(self.app._task.cget("style")), "TCombobox")
+        self.app._task_text.set("")  # The blank entry clears the task
+        self.assertEqual(self.app._task_text.get(), TASK_PROMPT)
         self.assertEqual(self.app._placeholder.winfo_manager(), "place")
         self.app._comment_text.set("x")
         self.assertEqual(self.app._placeholder.winfo_manager(), "")
@@ -481,13 +500,13 @@ class DesktopTests(unittest.TestCase):
             self.app._render()
 
         self.app._render()
-        self.assertEqual(self.app._since_break_text.get(), "")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
         self.app._entry_text.set("0")
         self.app._task_text.set("WORK")
         self.app._comment_text.set("report")
         self.app.toggle()
         advance(50 * 60)
-        self.assertEqual(self.app._since_break_text.get(), "Since break 00:50")
+        self.assertEqual(self.app._since_break_text.get(), "00:50 since")
 
         # A break ends the work session, then counts up in the break color.
         self.app.take_break()
@@ -495,7 +514,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app.timer.state, State.READY)
         self.assertEqual(self.app._break_button.cget("text"), "End break")
         self.assertEqual(str(self.app._display.cget("foreground")), BREAK_COLOR)
-        self.assertEqual(self.app._since_break_text.get(), "On break")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
         advance(7 * 60 + 5)
         self.assertEqual(self.app._time_text.get(), "00:07:05")
         self.assertTrue(self.root.title().startswith("Break 00:07:05"))
@@ -509,7 +528,7 @@ class DesktopTests(unittest.TestCase):
         work, rest = self.app.log.records()
         self.assertEqual((rest.task, rest.comment, rest.active, rest.total), (BREAK_TASK, "", 425, 425))
         advance(20 * 60)
-        self.assertEqual(self.app._since_break_text.get(), "Since break 00:20")
+        self.assertEqual(self.app._since_break_text.get(), "00:20 since")
 
         # Ending a break with its button leaves the timer ready.
         self.app.take_break()
@@ -517,7 +536,7 @@ class DesktopTests(unittest.TestCase):
         self.app.take_break()
         self.assertFalse(self.app.on_break)
         self.assertEqual(self.app.timer.state, State.READY)
-        self.assertEqual(self.app._since_break_text.get(), "Since break 00:00")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
         self.assertEqual([r.task for r in self.app.log.records()], ["WORK", BREAK_TASK, "WORK", BREAK_TASK])
 
         # Today's last break is found again at launch. Yesterday's breaks are not.
@@ -525,7 +544,7 @@ class DesktopTests(unittest.TestCase):
         clock["wall"] += timedelta(days=1)
         self.assertEqual(self.app._todays_breaks(), (None, None))
         self.app._render()
-        self.assertEqual(self.app._since_break_text.get(), "")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
 
     def test_report_shows_day_and_week_totals_and_moves_between_days(self):
         from datetime import datetime, timedelta
@@ -588,8 +607,122 @@ class DesktopTests(unittest.TestCase):
         report.close()
         self.assertIsNone(self.app.report)
 
-    def test_hiding_the_task_line_selects_empty_and_keeps_the_clock_size(self):
-        from refocus_timer.tasks import EMPTY_TASK
+    def test_compact_mode_can_keep_the_task_line_as_a_reminder(self):
+        self.root.geometry("420x255")
+        self.root.update()
+        self.app.apply_settings(replace(self.app.settings, compact_tasks=True))
+        self.root.update()
+        full_height = self.root.winfo_height()
+        clock_height = self.app._clock_area.winfo_height()
+        for _ in range(2):
+            self.app.toggle_compact()
+            self.root.update()
+            self.assertTrue(self.app.compact)
+            self.assertTrue(self.app._task_line.winfo_ismapped())
+            self.assertFalse(self.app._buttons.winfo_ismapped())
+            self.assertEqual(self.app._clock_area.winfo_height(), clock_height)
+            self.app.save()
+            self.assertEqual(self.store.load().height, full_height)
+            self.app.toggle_compact()
+            self.root.update()
+            self.assertTrue(self.app._buttons.winfo_ismapped())
+            self.assertEqual(self.root.winfo_height(), full_height)
+
+        # Turning the option off in compact mode hides the line and keeps the clock size.
+        self.app.toggle_compact()
+        self.root.update()
+        self.app.apply_settings(replace(self.app.settings, compact_tasks=False))
+        self.root.update()
+        self.assertFalse(self.app._controls.winfo_ismapped())
+        self.assertEqual(self.app._clock_area.winfo_height(), clock_height)
+        self.app.toggle_compact()
+        self.root.update()
+        self.assertEqual(self.root.winfo_height(), full_height)
+
+    def test_time_bar_shrinks_as_the_countdown_runs(self):
+        now = 0
+        self.app.timer._clock = lambda: now
+        self.app._entry_text.set("100")
+        self.root.update()
+        bar = self.app._time_bar
+        self.assertTrue(bar.winfo_ismapped())
+        self.assertEqual(self.app._bar_length, 0)
+        self.app.toggle()
+        self.root.update()
+        self.assertEqual(self.app._bar_length, bar.winfo_width())
+        now = 75
+        self.app._render()
+        self.assertEqual(self.app._bar_length, round(bar.winfo_width() * 25 / 100))
+        self.app.apply_settings(replace(self.app.settings, show_time_bar=False))
+        self.root.update()
+        self.assertFalse(bar.winfo_ismapped())
+        self.app.reset()
+
+    def test_set_duration_is_the_estimate_and_notes_go_to_the_inbox(self):
+        from datetime import datetime
+        from tkinter import ttk
+        from refocus_timer.tasks import NOTES_FILE
+
+        clock = {"mono": 0.0}
+        self.app._monotonic = lambda: clock["mono"]
+        self.app._now = lambda: datetime(2026, 12, 15, 10, 0)
+        self.app.timer._clock = lambda: clock["mono"]
+        self.app._entry_text.set("1500")  # 25 minutes; the tests enter durations in seconds
+        self.app._task_text.set("WORK")
+        self.app.toggle()
+        clock["mono"] = 120.0
+        self.app.reset()
+        self.assertEqual(self.app.log.records()[-1].estimate, "25")
+        # A stopwatch has no estimate.
+        self.app._entry_text.set("0")
+        self.app.toggle()
+        clock["mono"] = 300.0
+        self.app.reset()
+        self.assertEqual(self.app.log.records()[-1].estimate, "")
+
+        self.app.show_note()
+        box = self.app.note
+        self.root.update()
+        self.app.show_note()  # A second press brings the same box forward
+        self.assertIs(self.app.note, box)
+        entry = next(child for child in box.winfo_children()[0].winfo_children() if isinstance(child, ttk.Entry))
+        entry.insert(0, "call the dentist")
+        box.event_generate("<Return>")
+        self.assertIsNone(self.app.note)
+        notes = (self.store.path.parent / NOTES_FILE).read_text(encoding="utf-8-sig").splitlines()
+        self.assertEqual(notes[-1], "2026-12-15 10:00:00,call the dentist,WORK")
+        self.app.show_note()
+        self.app.note.event_generate("<Escape>")
+        self.assertIsNone(self.app.note)
+        self.assertEqual(len((self.store.path.parent / NOTES_FILE).read_text(encoding="utf-8-sig").splitlines()), 2)
+
+    def test_global_shortcut_starts_and_pauses_from_another_program(self):
+        import ctypes
+        from refocus_timer.timer import State
+
+        self.app.apply_settings(replace(self.app.settings, global_hotkeys=True))
+        self.assertIsNotNone(self.app.hotkeys)
+        if "Ctrl+Alt+P" in self.app.hotkey_conflicts:
+            self.skipTest("Another program uses Ctrl+Alt+P")
+        self.app._entry_text.set("0")
+        keys = (0x11, 0x12, 0x50)  # Ctrl, Alt, P
+
+        def press():
+            for key in keys:
+                ctypes.windll.user32.keybd_event(key, 0, 0, 0)
+            for key in reversed(keys):
+                ctypes.windll.user32.keybd_event(key, 0, 2, 0)
+
+        press()
+        self.wait_for(lambda: self.app.timer.state is State.RUNNING)
+        press()
+        self.wait_for(lambda: self.app.timer.state is State.PAUSED)
+        self.app.apply_settings(replace(self.app.settings, global_hotkeys=False))
+        self.assertIsNone(self.app.hotkeys)
+        self.app.reset()
+
+    def test_hiding_the_task_line_clears_the_task_and_keeps_the_clock_size(self):
+        from refocus_timer.app import TASK_PROMPT
 
         self.root.geometry("420x255")
         self.root.update()
@@ -600,7 +733,7 @@ class DesktopTests(unittest.TestCase):
         self.app.apply_settings(replace(self.app.settings, show_tasks=False))
         self.root.update()
         self.assertFalse(self.app._task_line.winfo_ismapped())
-        self.assertEqual(self.app._task_text.get(), EMPTY_TASK)
+        self.assertEqual(self.app._task_text.get(), TASK_PROMPT)
         self.assertEqual(self.app.current_task, "")
         self.assertEqual(self.app._clock_area.winfo_height(), clock_height)
         self.assertLess(self.root.winfo_height(), height)

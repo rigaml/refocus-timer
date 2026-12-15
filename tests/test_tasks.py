@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from refocus_timer.tasks import (
-    ACTIVE_FILE, DEFAULT_TASKS, Record, Session, SessionLog, TaskList, format_duration, parse_duration,
-    worth_keeping,
+    ACTIVE_FILE, DEFAULT_TASKS, NOTES_FILE, Record, Session, SessionLog, TaskList, add_note, estimate_minutes,
+    format_duration, parse_duration, worth_keeping,
 )
 
 START = datetime(2026, 12, 13, 9, 0, 0)
@@ -59,6 +59,27 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(worth_keeping(Record(START, START, 60, "WORK"), 1))
         for task in ("", "<empty>"):
             self.assertFalse(worth_keeping(Record(START, START, 600, task), 0))
+
+    def test_estimates_are_kept_in_minutes(self):
+        session = Session(START, 0.0)
+        record = session.record(START + timedelta(minutes=40), 2400.0, "WORK", "outline", " 25 ")
+        self.assertEqual(record.row()[-1], "25")
+        self.assertEqual(estimate_minutes(record), 25)
+        for text in ("", "0", "abc", "-5"):
+            self.assertIsNone(estimate_minutes(Record(START, START, 60, "WORK", estimate=text)))
+        with TemporaryDirectory() as folder:
+            log = SessionLog(Path(folder))
+            log.save_active(session.snapshot(START + timedelta(minutes=5), 300.0, "WORK", "", "15"))
+            self.assertEqual(log.recover(1).estimate, "15")
+
+    def test_notes_are_appended_to_the_inbox(self):
+        with TemporaryDirectory() as folder:
+            path = add_note(Path(folder), START, "  email Ana, about Friday ", "WORK")
+            add_note(Path(folder), START + timedelta(minutes=3), "buy milk", "")
+            self.assertEqual(path.name, NOTES_FILE)
+            self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(), [
+                "Time,Note,Task", '2026-12-13 09:00:00,"email Ana, about Friday",WORK', "2026-12-13 09:03:00,buy milk,",
+            ])
 
     def test_durations_round_trip(self):
         for seconds in (0, 59, 3600, 3661, 100 * 3600):

@@ -18,6 +18,9 @@ SESSIONS_FILE = "sessions.csv"
 UNSAVED_FILE = "sessions-unsaved.csv"
 # The session being timed, kept up to date so a crash or shutdown does not lose it.
 ACTIVE_FILE = "session-in-progress.json"
+# Thoughts noted to deal with later, so they do not interrupt the task.
+NOTES_FILE = "inbox.csv"
+NOTE_COLUMNS = ("Time", "Note", "Task")
 
 EMPTY_TASK = "<empty>"
 BREAK_TASK = "BREAK"  # Recorded for breaks. Not offered in the task list.
@@ -102,7 +105,7 @@ class Record:
     task: str
     comment: str = ""
     pauses: int = 0
-    estimate: str = ""
+    estimate: str = ""  # Minutes the user expected the session to take
 
     @property
     def total(self) -> int:
@@ -123,8 +126,9 @@ class Session:
     the running time, which stays right when the system clock changes.
     """
 
-    def __init__(self, started: datetime, now: float):
+    def __init__(self, started: datetime, now: float, planned: str = ""):
         self.started = started
+        self.planned = planned  # The countdown minutes set when the session started
         self.pauses = 0
         self.stopped_at: datetime | None = None  # When the timer last stopped running
         self._active = 0.0
@@ -152,20 +156,34 @@ class Session:
             self._running_since = now
             self.stopped_at = None
 
-    def record(self, wall: datetime, now: float, task: str, comment: str) -> Record:
+    def record(self, wall: datetime, now: float, task: str, comment: str, estimate: str = "") -> Record:
         """The record for ending the session now. A countdown that finished and was not
-        started again ends when it finished, not when it is reset."""
+        started again ends when it finished, not when it is reset. The estimate is in minutes."""
         return Record(
             self.started, self.stopped_at or wall, floor(self.active(now)), task.strip(), comment.strip(), self.pauses,
+            estimate.strip(),
         )
 
-    def snapshot(self, wall: datetime, now: float, task: str, comment: str) -> dict:
+    def snapshot(self, wall: datetime, now: float, task: str, comment: str, estimate: str = "") -> dict:
         return {
             "start": self.started.strftime(TIME_FORMAT),
             "end": (self.stopped_at or wall).strftime(TIME_FORMAT),
             "active": floor(self.active(now)), "task": task.strip(), "comment": comment.strip(),
-            "pauses": self.pauses,
+            "pauses": self.pauses, "estimate": estimate.strip(),
         }
+
+
+def estimate_minutes(record: Record) -> int | None:
+    """The record's estimate, or None if it has none."""
+    text = record.estimate.strip()
+    return int(text) if text.isascii() and text.isdecimal() and int(text) > 0 else None
+
+
+def add_note(folder: Path, when: datetime, note: str, task: str) -> Path:
+    """Append a note to the inbox. Raise OSError if it cannot be written."""
+    path = folder / NOTES_FILE
+    _append_rows(path, NOTE_COLUMNS, [[when.strftime(TIME_FORMAT), note.strip(), task]])
+    return path
 
 
 def worth_keeping(record: Record, minimum_minutes: int) -> bool:
@@ -244,6 +262,7 @@ class SessionLog:
             record = Record(
                 datetime.strptime(data["start"], TIME_FORMAT), datetime.strptime(data["end"], TIME_FORMAT),
                 int(data["active"]), str(data["task"]), str(data.get("comment", "")), int(data.get("pauses", 0)),
+                str(data.get("estimate", "")),
             )
         except FileNotFoundError:
             return None
