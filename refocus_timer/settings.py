@@ -67,6 +67,7 @@ class Settings:
     audio_file_enabled: bool = True
     music_enabled: bool = True
     music_volume: int = 100  # Percent of full volume. Alarms always play at full volume.
+    pause_music_for_other_audio: bool = True
     run_app: str = ""
     run_app_enabled: bool = False
 
@@ -116,6 +117,7 @@ INI_KEYS = {
         "tray_message": "TrayMessage", "tray_message_enabled": "TrayMessageEnabled",
         "audio_file": "AudioFile", "audio_file_enabled": "AudioFileEnabled",
         "music_enabled": "MusicEnabled", "music_volume": "MusicVolume",
+        "pause_music_for_other_audio": "PauseMusicForOtherAudio",
         "run_app": "RunApp", "run_app_enabled": "RunAppEnabled",
     },
     "Tasks": {

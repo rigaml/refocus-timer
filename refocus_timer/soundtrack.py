@@ -71,16 +71,19 @@ class Soundtrack:
             # Leave a one-shot alarm playing and try again on a later tick.
             self.ticking_pending = not self.audio.play(TICKING_SOUND, loop=True, interrupt=False)
 
-    def sync_music(self, state: State, stopwatch: bool, enabled: bool) -> None:
-        """Play, resume, or pause the current track to follow the timer."""
+    def sync_music(self, state: State, stopwatch: bool, enabled: bool, *, held: bool = False) -> None:
+        """Play, resume, or pause the current track to follow the timer.
+
+        A held track stays paused while the timer runs, as when another program plays sound.
+        """
         track = self.track
         if not enabled or track is None or stopwatch:
             self.music.close()
             return
         try:
-            if state is State.RUNNING:
+            if state is State.RUNNING and not held:
                 self.music.play(track)  # Also restarts a track that reached its end.
-            elif state is State.PAUSED:
+            elif state in (State.RUNNING, State.PAUSED):
                 self.music.pause()
         except (OSError, RuntimeError) as error:
             self.music.close()

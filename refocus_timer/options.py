@@ -264,13 +264,19 @@ class Options(tk.Toplevel):
         ttk.Label(
             running, text="Alarms always play at full volume.", foreground="#555",
         ).grid(row=3, column=0, columnspan=3, sticky="w", padx=(22, 0))
+        other_audio = ttk.Checkbutton(
+            running, text="Pause music while other programs play sound",
+            variable=self._variable("pause_music_for_other_audio", tk.BooleanVar),
+        )
+        other_audio.grid(row=4, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(6, 0))
 
         def volume_changed(*_):
             percent.configure(text=f"{volume.get()}%")
             self._set_music_volume(volume.get())  # Heard at once if music is playing.
 
         def sync(*_):
-            scale.state(("!disabled",) if music.get() else ("disabled",))
+            for control in (scale, other_audio):
+                control.state(("!disabled",) if music.get() else ("disabled",))
 
         volume.trace_add("write", volume_changed)
         music.trace_add("write", sync)

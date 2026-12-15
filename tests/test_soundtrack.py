@@ -43,7 +43,8 @@ class FakePlayer:
         self.path, self.mode = path, "playing"
 
     def pause(self):
-        self.mode = "paused"
+        if self.mode == "playing":
+            self.mode = "paused"
 
     def close(self):
         self.path, self.mode = None, "closed"
@@ -83,6 +84,16 @@ class SoundtrackTests(unittest.TestCase):
         empty = soundtrack(tracks=())
         empty.sync_music(State.RUNNING, stopwatch=False, enabled=True)
         self.assertIsNone(empty.music.path)
+
+    def test_held_music_stays_paused_while_the_timer_runs(self):
+        sound = soundtrack()
+        sound.sync_music(State.RUNNING, stopwatch=False, enabled=True, held=True)
+        self.assertEqual(sound.music.mode, "closed")  # Not started while held
+        sound.sync_music(State.RUNNING, stopwatch=False, enabled=True)
+        sound.sync_music(State.RUNNING, stopwatch=False, enabled=True, held=True)
+        self.assertEqual(sound.music.mode, "paused")
+        sound.sync_music(State.RUNNING, stopwatch=False, enabled=True)
+        self.assertEqual(sound.music.mode, "playing")
 
     def test_music_failure_names_the_track_and_closes_the_player(self):
         sound = soundtrack(music=FakePlayer(fail=True))

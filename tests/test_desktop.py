@@ -36,6 +36,9 @@ class DesktopTests(unittest.TestCase):
             self.store,
         )
         self.addCleanup(self.app.close)
+        # Music must not depend on what else is playing on this computer.
+        self.other_sound = False
+        self.app.other_audio.playing = lambda: self.other_sound
         callback_errors = []
         self.root.report_callback_exception = lambda *args: callback_errors.append(args[1])
         self.addCleanup(lambda: self.assertEqual(callback_errors, []))
@@ -708,6 +711,52 @@ class DesktopTests(unittest.TestCase):
         self.app.apply_settings(replace(self.app.settings, music_enabled=False))
         self.assertIsNone(self.app.sound.music.path)
         self.assertEqual(self.app.timer.state, State.RUNNING)
+
+    def test_music_pauses_while_another_program_plays_sound(self):
+        from refocus_timer.settings import ASSETS
+        from refocus_timer.timer import State
+
+        track = self.store.path.parent / "1-track.wav"
+        copyfile(ASSETS / "sounds" / "siren.wav", track)
+        self.app.sound.tracks = (track,)
+        clock = {"mono": 0.0}
+        self.app._monotonic = lambda: clock["mono"]
+
+        def step(seconds, other_sound):
+            self.other_sound = other_sound
+            clock["mono"] += seconds
+            self.app._follow_other_audio()
+
+        self.app._entry_text.set("10")
+        self.app.apply_settings(replace(self.app.settings, music_enabled=True, seconds_mode=False))
+        self.app.toggle()
+        self.assertEqual(self.app.sound.music.mode, "playing")
+        step(0.5, True)
+        self.assertEqual(self.app.sound.music.mode, "playing")  # A short sound changes nothing
+        step(0.5, False)
+        step(0.5, True)
+        step(0.5, True)
+        step(0.5, True)
+        self.assertTrue(self.app.audio_hold.held)
+        self.assertEqual(self.app.sound.music.mode, "paused")
+        self.app._sync_music()  # As each tick does while the timer runs
+        self.assertEqual(self.app.sound.music.mode, "paused")
+        self.assertEqual(self.app.timer.state, State.RUNNING)
+        for _ in range(10):
+            step(0.5, False)
+        self.assertEqual(self.app.sound.music.mode, "paused")  # Not yet quiet for five seconds
+        step(0.5, False)
+        self.assertEqual(self.app.sound.music.mode, "playing")
+
+        step(0.5, True)
+        step(1, True)
+        self.assertEqual(self.app.sound.music.mode, "paused")
+        self.app.apply_settings(replace(self.app.settings, pause_music_for_other_audio=False))
+        self.app._follow_other_audio()
+        self.app._sync_music()  # As the next tick does
+        self.assertFalse(self.app.audio_hold.held)
+        self.assertEqual(self.app.sound.music.mode, "playing")
+        self.app.reset()
 
     def test_music_waits_for_the_full_wav_alarm_before_the_next_interval(self):
         from refocus_timer.settings import ASSETS

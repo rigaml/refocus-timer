@@ -9,6 +9,7 @@ from tkinter import font, messagebox, ttk
 
 
 from .alerts import open_file, open_target
+from .audio_sessions import AudioHold, OtherAudio
 from .music import numbered_tracks
 from .options import DISPLAY_BACKGROUND, DISPLAY_FOREGROUND, Options, font_attributes
 from .report import Report
@@ -37,6 +38,7 @@ DEFAULT_CLOCK_POINTS = 38
 MIN_CLOCK_PIXELS = 12
 ELAPSED_WARNING_COLOR = "#ff0000"
 BREAK_COLOR = "#4fc3f7"  # The clock while a break is timed
+AUDIO_CHECK_SECONDS = 0.5  # How often to check whether other programs play sound
 SNAPSHOT_SECONDS = 30  # How often a running session is saved for recovery after a crash
 PLACEHOLDER = "First tiny step…"
 # Font sizes beside the clock, in fifths of the clock size. The two lines together are about
@@ -77,6 +79,9 @@ class RefocusTimer:
         self.timer = Timer(settings.duration * settings.unit_seconds)
         self.sound = Soundtrack(numbered_tracks(ASSETS / "music"))
         self.sound.set_music_volume(settings.music_volume)
+        self.other_audio = OtherAudio()
+        self.audio_hold = AudioHold()
+        self._audio_checked = float("-inf")
         self.options = None
         self.report = None
         self.alarm = None
@@ -513,6 +518,7 @@ class RefocusTimer:
             self._after_alarm()
         elif self.sound.ticking_pending:
             self._sync_ticking()
+        self._follow_other_audio()
         if self.timer.state is State.RUNNING and self.sound.music.path is not None:
             self._sync_music()  # Loops the track when it reaches its end.
         if self.session is not None and self.session.running and (
@@ -659,9 +665,32 @@ class RefocusTimer:
         except (OSError, RuntimeError):
             self.root.bell()
 
+    def _follow_other_audio(self) -> None:
+        """Hold the music while another program plays sound, such as a video."""
+        state = self.timer.state
+        settings = self.settings
+        if not (settings.music_enabled and settings.pause_music_for_other_audio and self.sound.tracks) or (
+            state in (State.READY, State.FINISHED)
+        ):
+            self.audio_hold.reset()
+            return
+        now = self._monotonic()
+        if state is not State.RUNNING or self.timer.stopwatch or now - self._audio_checked < AUDIO_CHECK_SECONDS:
+            return
+        self._audio_checked = now
+        try:
+            other_sound = self.other_audio.playing()
+        except OSError:
+            other_sound = False  # Play the music if Windows cannot tell.
+        held = self.audio_hold.held
+        if self.audio_hold.update(other_sound, now) != held:
+            self._sync_music()
+
     def _sync_music(self) -> None:
         try:
-            self.sound.sync_music(self.timer.state, self.timer.stopwatch, self.settings.music_enabled)
+            self.sound.sync_music(
+                self.timer.state, self.timer.stopwatch, self.settings.music_enabled, held=self.audio_hold.held,
+            )
         except SoundError as error:
             messagebox.showerror("Refocus Timer Music", str(error), parent=self.options or self.root)
 

@@ -29,7 +29,7 @@ The source has no third-party runtime dependencies. Both launchers accept a dura
 - Enable **Show elapsed time** in **⋯ → Options → Timer** to see a smaller clock to the right of the countdown. It counts from the first Start through pauses and automatic restarts. Stop/Reset freezes that total and the next Start begins at zero. The elapsed time turns red after 30 minutes; change the limit beside the option. The number beneath it counts how many times the countdown ran out and restarted automatically.
 - Enable **Restart the countdown after the alarm** in **⋯ → Options → Timer** and set **Each restart lasts** below it. Choose **None** to repeat the original duration, pick **1/2**, **1/3**, **1/4**, or **1/5**, or enter a decimal greater than 0 and at most 1. Each shortened restart uses that fraction of the previous duration, rounded down to a whole second with a one-minute minimum. Reset returns to the starting duration.
 - Use **⋯ → Options → Sound** to select message, Windows notification, WAV, and program/file alarms. Use **Test** beside each alarm to try it immediately. Windows controls where notification icons appear and can suppress notification pop-ups when Do Not Disturb is on.
-- **Play music** is enabled by default in **⋯ → Options → Sound**. Use the **Music volume** slider beside it to keep the music quieter than other programs; you hear the change while you drag it, and alarms always play at full volume. Refocus Timer plays the bundled tracks in numeric order. Each countdown gets one looping track, and the playlist wraps after the last track. Pause holds the track at its current position, and Reset returns to the first track. An automatic restart with music waits for the WAV alarm before starting the next countdown. Without a message box to dismiss, that alarm plays once. When running from source, place any additional numbered MP3 or WAV files in `refocus_timer/assets/music`.
+- **Play music** is enabled by default in **⋯ → Options → Sound**. Use the **Music volume** slider beside it to keep the music quieter than other programs; you hear the change while you drag it, and alarms always play at full volume. With **Pause music while other programs play sound**, on by default, the music pauses once another program, such as a video in a browser, has played sound for about a second, and continues after five seconds of quiet. Short sounds such as notifications and Windows system sounds are ignored, and the alarms still play. Only the default playback device is checked. Refocus Timer plays the bundled tracks in numeric order. Each countdown gets one looping track, and the playlist wraps after the last track. Pause holds the track at its current position, and Reset returns to the first track. An automatic restart with music waits for the WAV alarm before starting the next countdown. Without a message box to dismiss, that alarm plays once. When running from source, place any additional numbered MP3 or WAV files in `refocus_timer/assets/music`.
 - Right-click the notification icon to see the time and controls. Click it to restore a window minimized to the notification area or to pause or resume a visible timer.
 - Moving the pointer out of the timer window switches to compact mode and keeps the clock at the size you set by resizing the window. Move the pointer back over the clock to restore the controls. Use **Ctrl+M** or right-click the time to switch modes manually.
 - Keep the window on top, minimize it to the notification area, choose its startup position, and turn automatic saving on or off in **⋯ → Options → Window**.
@@ -45,6 +45,7 @@ Settings are saved automatically by default to **%LOCALAPPDATA%\RefocusTimer\ref
 | settings.py | Original INI keys, defaults, path resolution, and atomic writes. |
 | soundtrack.py | Ticking, one looping music track per interval, and whether an automatic restart waits for the alarm. |
 | tasks.py | Task list, session log CSV files, the session being timed, and recovery after a crash. |
+| audio_sessions.py | Whether another program is playing sound, from the Windows per-app audio meters. |
 | report.py | Time per task for a day and the seven days ending on it, and the report window. |
 | app.py, options.py | Main timer window, task line, commands, window placement, and the tabbed options dialog. |
 | windows.py, alerts.py, music.py | Win32 calls for the notification icon and window geometry, WAV and MCI playback, and opening configured files. |
@@ -81,6 +82,10 @@ The original [SnapTimer](https://github.com/jaden/SnapTimer) was written by Dan 
 Countdown recording credits and licenses are listed in `MUSIC-CREDITS.md` in the Windows ZIP and in `refocus_timer/assets/music/ATTRIBUTION.md` in the source folder.
 
 ## Changelog
+
+### 2026-12-15
+
+- Paused the countdown music while another program plays sound, resuming after five seconds of quiet, with an option on the Sound tab to turn this off.
 
 ### 2026-12-13
 
