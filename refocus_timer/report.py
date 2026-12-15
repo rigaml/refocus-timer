@@ -1,0 +1,166 @@
+"""Time spent per task on a day and over the seven days ending on it."""
+
+from collections.abc import Callable, Iterable, Sequence
+from datetime import date, datetime, time, timedelta
+import tkinter as tk
+from tkinter import ttk
+
+from .tasks import BREAK_TASK, Record, SessionLog
+
+WEEK_DAYS = 7
+BAR_WIDTH = 180
+BAR_HEIGHT = 12
+WORK_COLOR = "#5b8def"
+BREAK_COLOR = "#9fd3ea"
+MUTED = "#555"
+
+
+def day_range(day: date, days: int = 1) -> tuple[datetime, datetime]:
+    """From midnight starting the first day to midnight ending `day`."""
+    end = datetime.combine(day + timedelta(days=1), time())
+    return end - timedelta(days=days), end
+
+
+def seconds_within(record: Record, start: datetime, end: datetime) -> float:
+    """The record's running time that falls between start and end.
+
+    A session that crosses midnight is split in proportion to its time on each side,
+    since the log keeps only its total running time, not when the pauses were.
+    """
+    if record.end <= record.start:
+        return float(record.active) if start <= record.start < end else 0.0
+    overlap = (min(end, record.end) - max(start, record.start)).total_seconds()
+    if overlap <= 0:
+        return 0.0
+    return record.active * overlap / (record.end - record.start).total_seconds()
+
+
+def task_totals(records: Iterable[Record], start: datetime, end: datetime) -> list[tuple[str, float]]:
+    """Seconds per task, most first, with breaks last."""
+    totals: dict[str, float] = {}
+    for record in records:
+        seconds = seconds_within(record, start, end)
+        if seconds > 0:
+            totals[record.task] = totals.get(record.task, 0.0) + seconds
+    return sorted(totals.items(), key=lambda item: (item[0] == BREAK_TASK, -item[1], item[0].casefold()))
+
+
+def day_span(records: Iterable[Record], day: date) -> tuple[datetime, datetime] | None:
+    """The first start and last end on the day, clipped to the day."""
+    start, end = day_range(day)
+    inside = [
+        (max(start, record.start), min(end, record.end)) for record in records
+        if record.start < end and record.end >= start
+    ]
+    if not inside:
+        return None
+    return min(first for first, _ in inside), max(last for _, last in inside)
+
+
+def hours_minutes(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    return f"{minutes // 60}:{minutes % 60:02}"
+
+
+class Report(tk.Toplevel):
+    """A window that shows one day at a time. Left and Right change the day."""
+
+    def __init__(self, parent: tk.Tk, log: SessionLog, now: Callable[[], datetime], close: Callable[[], None]):
+        super().__init__(parent)
+        self.title("Refocus Timer Report")
+        self.resizable(False, False)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self._log = log
+        self._now = now
+        self._on_close = close
+        self.day = now().date()
+
+        body = ttk.Frame(self, padding=14)
+        body.pack(fill="both", expand=True)
+        navigation = ttk.Frame(body)
+        navigation.pack(fill="x")
+        self._previous = ttk.Button(navigation, text="◀", width=3, command=lambda: self.move(-1))
+        self._previous.pack(side="left")
+        self._title = ttk.Label(navigation, anchor="center", font=("Segoe UI", 11, "bold"))
+        self._title.pack(side="left", fill="x", expand=True, padx=8)
+        self._today = ttk.Button(navigation, text="Today", command=self.show_today)
+        self._today.pack(side="right")
+        self._next = ttk.Button(navigation, text="▶", width=3, command=lambda: self.move(1))
+        self._next.pack(side="right", padx=(0, 6))
+        self._span = ttk.Label(body, foreground=MUTED)
+        self._span.pack(fill="x", pady=(8, 10))
+        self._day_group = ttk.LabelFrame(body, padding=(10, 6))
+        self._day_group.pack(fill="x")
+        self._week_group = ttk.LabelFrame(body, padding=(10, 6))
+        self._week_group.pack(fill="x", pady=(10, 0))
+
+        for key, action in (
+            ("<Left>", lambda: self.move(-1)), ("<Right>", lambda: self.move(1)),
+            ("<Home>", self.show_today), ("<Escape>", self.close),
+        ):
+            self.bind(key, lambda event, action=action: action())
+        self.bind("<FocusIn>", lambda event: event.widget is self and self.refresh())
+        self.refresh()
+
+    def move(self, days: int) -> None:
+        day = self.day + timedelta(days=days)
+        if day <= self._now().date():
+            self.day = day
+            self.refresh()
+
+    def show_today(self) -> None:
+        self.day = self._now().date()
+        self.refresh()
+
+    def refresh(self) -> None:
+        try:
+            records = self._log.records()
+        except (OSError, UnicodeError, ValueError):
+            records = []
+        day = self.day
+        today = self._now().date()
+        self._title.configure(text=f"{day:%A} {day.day} {day:%B %Y}")
+        self._next.state(("disabled",) if day >= today else ("!disabled",))
+        self._today.state(("disabled",) if day == today else ("!disabled",))
+
+        span = day_span(records, day)
+        if span is None:
+            self._span.configure(text="Nothing recorded on this day.")
+        else:
+            first, last = span
+            day_totals = task_totals(records, *day_range(day))
+            tracked = sum(seconds for task, seconds in day_totals if task != BREAK_TASK)
+            self._span.configure(
+                text=f"{first:%H:%M} – {last:%H:%M} ({hours_minutes((last - first).total_seconds())}), "
+                f"{hours_minutes(tracked)} on tasks",
+            )
+
+        week_start = day - timedelta(days=WEEK_DAYS - 1)
+        self._day_group.configure(text="This day")
+        self._week_group.configure(text=f"Last 7 days, {week_start.day} {week_start:%b} – {day.day} {day:%b}")
+        self._fill(self._day_group, task_totals(records, *day_range(day)))
+        self._fill(self._week_group, task_totals(records, *day_range(day, WEEK_DAYS)))
+
+    def _fill(self, group: ttk.LabelFrame, totals: Sequence[tuple[str, float]]) -> None:
+        for child in group.winfo_children():
+            child.destroy()
+        if not totals:
+            ttk.Label(group, text="No sessions.", foreground=MUTED).grid(sticky="w")
+            return
+        total = sum(seconds for _, seconds in totals)
+        widest = max(seconds for _, seconds in totals)
+        for row, (task, seconds) in enumerate(totals):
+            ttk.Label(group, text=task).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=1)
+            bar = tk.Canvas(group, width=BAR_WIDTH, height=BAR_HEIGHT, highlightthickness=0, borderwidth=0)
+            bar.grid(row=row, column=1, sticky="w")
+            length = max(2, round(BAR_WIDTH * seconds / widest))
+            bar.create_rectangle(0, 0, length, BAR_HEIGHT, width=0, fill=BREAK_COLOR if task == BREAK_TASK else WORK_COLOR)
+            ttk.Label(group, text=hours_minutes(seconds), anchor="e", width=6).grid(row=row, column=2, sticky="e", padx=(10, 0))
+            ttk.Label(group, text=f"{round(100 * seconds / total)}%", anchor="e", width=5).grid(row=row, column=3, sticky="e")
+        ttk.Separator(group).grid(row=len(totals), column=0, columnspan=4, sticky="ew", pady=4)
+        ttk.Label(group, text="Total").grid(row=len(totals) + 1, column=0, sticky="w")
+        ttk.Label(group, text=hours_minutes(total), anchor="e", width=6).grid(row=len(totals) + 1, column=2, sticky="e", padx=(10, 0))
+
+    def close(self) -> None:
+        self.destroy()
+        self._on_close()

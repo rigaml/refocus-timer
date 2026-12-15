@@ -36,6 +36,9 @@ class DesktopTests(unittest.TestCase):
             self.store,
         )
         self.addCleanup(self.app.close)
+        # Music must not depend on what else is playing on this computer.
+        self.other_sound = False
+        self.app.other_audio.playing = lambda: self.other_sound
         callback_errors = []
         self.root.report_callback_exception = lambda *args: callback_errors.append(args[1])
         self.addCleanup(lambda: self.assertEqual(callback_errors, []))
@@ -59,8 +62,11 @@ class DesktopTests(unittest.TestCase):
         display = self.app._display
         self.assertGreaterEqual(display.winfo_width(), display.winfo_reqwidth())
         self.assertGreaterEqual(display.winfo_height(), display.winfo_reqheight())
-        entry, toggle, reset, menu = self.app._controls.pack_slaves()
+        since_break, entry, break_button, toggle, reset, menu = self.app._buttons.pack_slaves()
+        self.assertIs(since_break, self.app._since_break)
         self.assertIs(entry, self.app.entry)
+        self.assertIs(break_button, self.app._break_button)
+        self.assertTrue(break_button.winfo_ismapped())
         self.assertIs(menu, self.app._menu_button)
         for button in (toggle, reset):
             self.assertEqual(str(button.cget("compound")), "none")
@@ -102,8 +108,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app._clock_font.cget("size"), clock_size)
         self.assertEqual(str(self.root.cget("menu")), "")
         display = self.app._display
+        buttons = self.app._buttons
         self.assertEqual(
-            controls.winfo_rootx() + controls.winfo_width(), display.winfo_rootx() + display.winfo_width(),
+            buttons.winfo_rootx() + buttons.winfo_width(), display.winfo_rootx() + display.winfo_width(),
         )
 
     def test_resizing_in_compact_mode_keeps_the_clock_size_when_the_controls_return(self):
@@ -266,7 +273,7 @@ class DesktopTests(unittest.TestCase):
             if menu.type(index) == "command"
         ]
         self.assertEqual(
-            labels, ["Start", "Reset", "Compact mode", "Options…", "Save settings", "About", "Exit"],
+            labels, ["Start", "Reset", "Take a break", "Compact mode", "Time report…", "Options…", "Save settings", "About", "Exit"],
         )
         menu.invoke(0)
         self.assertEqual(self.app.timer.state, State.RUNNING)
@@ -330,41 +337,38 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app._time_text.get(), "00:00:01")
         self.assertTrue(self.store.load().auto_restart)
 
-    def test_restart_dropdown_shortens_after_the_alarm_and_reset_restores_the_preset(self):
+    def test_restart_fraction_option_shortens_after_the_alarm_and_reset_restores_the_preset(self):
         from refocus_timer.timer import State
 
-        fraction = self.app._restart_fraction
-        self.assertFalse(fraction.winfo_ismapped())
+        self.assertEqual(len(self.app._buttons.pack_slaves()), 6)
         self.app.show_options()
-        self.app.options._values["auto_restart"].set(True)
-        self.app.options._values["seconds_mode"].set(False)
-        self.app.options._accept()
-        self.root.update()
-        self.assertTrue(fraction.winfo_ismapped())
-        self.assertEqual(self.app._controls.pack_slaves()[:2], [self.app.entry, fraction])
+        options = self.app.options
+        fraction = options._restart_fraction_box
+        self.assertTrue(fraction.instate(("disabled",)))
+        options._values["auto_restart"].set(True)
+        options._values["seconds_mode"].set(False)
+        self.assertFalse(fraction.instate(("disabled",)))
         self.assertEqual(tuple(fraction.cget("values")), ("None", "1/2", "1/3", "1/4", "1/5"))
-        self.assertFalse(fraction.instate(("readonly",)))
-        fraction.focus_force()
-        self.root.update()
-        fraction.delete(0, "end")
-        fraction.insert(0, "0.91")
-        fraction.event_generate("<Return>")
+        options._restart_fraction.set("1.5")
+        with patch("refocus_timer.options.messagebox.showerror") as error:
+            options._accept()
+        error.assert_called_once()
+        self.assertIs(self.app.options, options)
+        options._restart_fraction.set(" 0.91 ")
+        options._accept()
+        self.assertIsNone(self.app.options)
         self.assertEqual(self.store.load().restart_fraction, "0.91")
-        self.assertEqual(self.app.timer.state, State.READY)
-        fraction.current(1)
-        fraction.event_generate("<<ComboboxSelected>>")
+        self.app.show_options()
+        self.app.options._restart_fraction.set("1/2")
+        self.app.options._accept()
         self.assertEqual(self.store.load().restart_fraction, "1/2")
+        self.assertEqual(self.app.timer.state, State.READY)
 
         now = 0
         self.app._entry_text.set("16")
         self.app.timer._clock = lambda: now
         self.app.toggle()
         self.assertEqual(self.app._time_text.get(), "00:16:00")
-        self.root.focus_force()
-        self.root.tk.call("ttk::combobox::Post", fraction)
-        self.root.update()
-        self.assertTrue(self.root.tk.call("grab", "current", self.root))
-        self.app._update_compact_mode()
         now = 960
         self.wait_for(lambda: self.app.alarm is not None)
         self.assertEqual(self.app.timer.state, State.FINISHED)
@@ -379,9 +383,231 @@ class DesktopTests(unittest.TestCase):
         self.app.reset()
         self.assertEqual(self.app.timer.state, State.READY)
         self.assertEqual(self.app._time_text.get(), "00:16:00")
-        self.app.apply_settings(replace(self.app.settings, auto_restart=False))
+
+    def test_music_volume_previews_live_and_cancel_restores_it(self):
+        self.app.apply_settings(replace(self.app.settings, music_volume=80))
+        self.assertEqual(self.app.sound.music.volume, 80)
+        self.app.show_options()
+        self.app.options._values["music_volume"].set(25)
+        self.assertEqual(self.app.sound.music.volume, 25)
+        self.app.options.close()
+        self.assertEqual(self.app.sound.music.volume, 80)
+        self.app.show_options()
+        self.app.options._values["music_volume"].set(30)
+        self.app.options._accept()
+        self.assertEqual(self.app.sound.music.volume, 30)
+        self.assertEqual(self.store.load().music_volume, 30)
+
+    def test_task_line_records_sessions_and_offers_earlier_comments(self):
+        from datetime import datetime, timedelta
+        from refocus_timer.tasks import EMPTY_TASK
+
+        clock = {"wall": datetime(2026, 12, 13, 9, 0), "mono": 0.0}
+        self.app._now = lambda: clock["wall"]
+        self.app._monotonic = lambda: clock["mono"]
+
+        def advance(seconds):
+            clock["wall"] += timedelta(seconds=seconds)
+            clock["mono"] += seconds
+
+        self.app._entry_text.set("0")  # Stopwatch, so the timer does not finish on its own
         self.root.update()
-        self.assertFalse(fraction.winfo_ismapped())
+        self.assertTrue(self.app._task_line.winfo_ismapped())
+        self.assertEqual(self.app._task_text.get(), EMPTY_TASK)
+        self.assertEqual(self.app._task.cget("values")[:3], (EMPTY_TASK, "JOBS", "WORK"))
+        self.assertEqual(self.app._placeholder.winfo_manager(), "place")
+        self.app._comment_text.set("x")
+        self.assertEqual(self.app._placeholder.winfo_manager(), "")
+        self.app._comment_text.set("")
+
+        # A session without a task is not recorded.
+        self.app.toggle()
+        advance(120)
+        self.app.reset()
+        self.assertFalse(self.app.log.path.exists())
+
+        self.app._task_text.set("WORK")
+        self.app._task.event_generate("<<ComboboxSelected>>")
+        self.assertEqual(self.app.settings.last_task, "WORK")
+        self.app._comment_text.set("outline")
+        self.app.toggle()
+        advance(30)
+        self.app.toggle()  # Pause
+        advance(600)
+        self.app._task_text.set("STUDY")  # Changing the task keeps one session under the new task
+        self.app._task.event_generate("<<ComboboxSelected>>")
+        self.app.toggle()
+        advance(60)
+        self.app.reset()
+        (record,) = self.app.log.records()
+        self.assertEqual(
+            (record.start, record.total, record.active, record.task, record.comment, record.pauses),
+            (datetime(2026, 12, 13, 9, 2), 690, 90, "STUDY", "outline", 1),
+        )
+        self.assertFalse(self.app.log.active_path.exists())
+        self.assertEqual(self.app._comment.cget("values"), ("outline",))
+
+        # Shorter than the minimum: not recorded.
+        self.app.toggle()
+        advance(59)
+        self.app.reset()
+        self.assertEqual(len(self.app.log.records()), 1)
+
+        # A running session is saved for recovery and recorded on Exit.
+        self.app._comment_text.set("review")
+        self.app.toggle()
+        advance(31)
+        self.root.update()
+        self.wait_for(lambda: self.app.log.active_path.exists())
+        advance(60)
+        self.app.close()
+        self.assertEqual([r.comment for r in self.app.log.records()], ["outline", "review"])
+        self.assertFalse(self.app.log.active_path.exists())
+        self.assertEqual(self.store.load().last_task, "STUDY")
+
+    def test_breaks_count_up_are_recorded_and_reset_the_time_since_the_last_break(self):
+        from datetime import datetime, timedelta
+        from refocus_timer.app import BREAK_COLOR
+        from refocus_timer.tasks import BREAK_TASK
+        from refocus_timer.timer import State
+
+        clock = {"wall": datetime(2026, 12, 13, 9, 0), "mono": 0.0}
+        self.app._now = lambda: clock["wall"]
+        self.app._monotonic = lambda: clock["mono"]
+
+        def advance(seconds):
+            clock["wall"] += timedelta(seconds=seconds)
+            clock["mono"] += seconds
+            self.app._render()
+
+        self.app._render()
+        self.assertEqual(self.app._since_break_text.get(), "")
+        self.app._entry_text.set("0")
+        self.app._task_text.set("WORK")
+        self.app._comment_text.set("report")
+        self.app.toggle()
+        advance(50 * 60)
+        self.assertEqual(self.app._since_break_text.get(), "Since break 00:50")
+
+        # A break ends the work session, then counts up in the break color.
+        self.app.take_break()
+        self.assertTrue(self.app.on_break)
+        self.assertEqual(self.app.timer.state, State.READY)
+        self.assertEqual(self.app._break_button.cget("text"), "End break")
+        self.assertEqual(str(self.app._display.cget("foreground")), BREAK_COLOR)
+        self.assertEqual(self.app._since_break_text.get(), "On break")
+        advance(7 * 60 + 5)
+        self.assertEqual(self.app._time_text.get(), "00:07:05")
+        self.assertTrue(self.root.title().startswith("Break 00:07:05"))
+        self.assertEqual([r.task for r in self.app.log.records()], ["WORK"])
+
+        # Starting the timer ends the break and records it.
+        self.app.toggle()
+        self.assertFalse(self.app.on_break)
+        self.assertEqual(self.app.timer.state, State.RUNNING)
+        self.assertEqual(self.app._break_button.cget("text"), "Break")
+        work, rest = self.app.log.records()
+        self.assertEqual((rest.task, rest.comment, rest.active, rest.total), (BREAK_TASK, "", 425, 425))
+        advance(20 * 60)
+        self.assertEqual(self.app._since_break_text.get(), "Since break 00:20")
+
+        # Ending a break with its button leaves the timer ready.
+        self.app.take_break()
+        advance(120)
+        self.app.take_break()
+        self.assertFalse(self.app.on_break)
+        self.assertEqual(self.app.timer.state, State.READY)
+        self.assertEqual(self.app._since_break_text.get(), "Since break 00:00")
+        self.assertEqual([r.task for r in self.app.log.records()], ["WORK", BREAK_TASK, "WORK", BREAK_TASK])
+
+        # Today's last break is found again at launch. Yesterday's breaks are not.
+        self.assertEqual(self.app._todays_breaks(), (clock["wall"], datetime(2026, 12, 13, 9, 0)))
+        clock["wall"] += timedelta(days=1)
+        self.assertEqual(self.app._todays_breaks(), (None, None))
+        self.app._render()
+        self.assertEqual(self.app._since_break_text.get(), "")
+
+    def test_report_shows_day_and_week_totals_and_moves_between_days(self):
+        from datetime import datetime, timedelta
+        from refocus_timer.tasks import BREAK_TASK, Record
+
+        now = datetime(2026, 12, 13, 18, 0)
+        self.app._now = lambda: now
+
+        def session(day_offset, hour, minutes, task):
+            start = datetime(2026, 12, 13, hour) + timedelta(days=day_offset)
+            self.app.log.append(Record(start, start + timedelta(minutes=minutes), minutes * 60, task))
+
+        session(0, 9, 90, "WORK")
+        session(0, 11, 30, "STUDY")
+        session(0, 12, 30, BREAK_TASK)
+        session(-1, 10, 60, "WORK")
+        session(-8, 10, 60, "SELF")  # Outside the seven days
+
+        def texts(group):
+            return [child.cget("text") for child in group.winfo_children() if isinstance(child, ttk.Label)]
+
+        from tkinter import ttk
+        self.app.show_report()
+        report = self.app.report
+        self.root.update()
+        self.assertEqual(report._title.cget("text"), "Sunday 13 December 2026")
+        self.assertEqual(str(report._span.cget("text")), "09:00 – 12:30 (3:30), 2:00 on tasks")
+        self.assertEqual(texts(report._day_group), [
+            "WORK", "1:30", "60%", "STUDY", "0:30", "20%", BREAK_TASK, "0:30", "20%", "Total", "2:30",
+        ])
+        self.assertEqual(texts(report._week_group)[:3], ["WORK", "2:30", "71%"])
+        self.assertNotIn("SELF", texts(report._week_group))
+        self.assertTrue(report._next.instate(("disabled",)))
+        report.move(1)
+        self.assertEqual(report.day, now.date())
+
+        report.event_generate("<Left>")
+        self.assertEqual(report._title.cget("text"), "Saturday 12 December 2026")
+        self.assertEqual(texts(report._day_group), ["WORK", "1:00", "100%", "Total", "1:00"])
+        self.assertFalse(report._today.instate(("disabled",)))
+        for _ in range(3):
+            report.move(-1)
+        self.assertEqual(str(report._span.cget("text")), "Nothing recorded on this day.")
+        self.assertEqual(texts(report._day_group), ["No sessions."])
+        report.show_today()
+        self.assertEqual(report.day, now.date())
+
+        # A session recorded while the report is open appears in it.
+        self.app._task_text.set("SELF")
+        self.app._entry_text.set("0")
+        clock = {"mono": 0.0}
+        self.app._monotonic = lambda: clock["mono"]
+        self.app.toggle()
+        clock["mono"] = 120.0
+        self.app.reset()
+        self.assertIn("SELF", texts(report._day_group))
+
+        self.app.show_report()
+        self.assertIs(self.app.report, report)
+        report.close()
+        self.assertIsNone(self.app.report)
+
+    def test_hiding_the_task_line_selects_empty_and_keeps_the_clock_size(self):
+        from refocus_timer.tasks import EMPTY_TASK
+
+        self.root.geometry("420x255")
+        self.root.update()
+        self.app._task_text.set("WORK")
+        self.app._remember_task()
+        clock_height = self.app._clock_area.winfo_height()
+        height = self.root.winfo_height()
+        self.app.apply_settings(replace(self.app.settings, show_tasks=False))
+        self.root.update()
+        self.assertFalse(self.app._task_line.winfo_ismapped())
+        self.assertEqual(self.app._task_text.get(), EMPTY_TASK)
+        self.assertEqual(self.app.current_task, "")
+        self.assertEqual(self.app._clock_area.winfo_height(), clock_height)
+        self.assertLess(self.root.winfo_height(), height)
+        self.app.apply_settings(replace(self.app.settings, show_tasks=True))
+        self.root.update()
+        self.assertTrue(self.app._task_line.winfo_ismapped())
+        self.assertEqual(self.root.winfo_height(), height)
 
     def test_tray_activation_and_compact_round_trip(self):
         from refocus_timer.timer import State
@@ -485,6 +711,52 @@ class DesktopTests(unittest.TestCase):
         self.app.apply_settings(replace(self.app.settings, music_enabled=False))
         self.assertIsNone(self.app.sound.music.path)
         self.assertEqual(self.app.timer.state, State.RUNNING)
+
+    def test_music_pauses_while_another_program_plays_sound(self):
+        from refocus_timer.settings import ASSETS
+        from refocus_timer.timer import State
+
+        track = self.store.path.parent / "1-track.wav"
+        copyfile(ASSETS / "sounds" / "siren.wav", track)
+        self.app.sound.tracks = (track,)
+        clock = {"mono": 0.0}
+        self.app._monotonic = lambda: clock["mono"]
+
+        def step(seconds, other_sound):
+            self.other_sound = other_sound
+            clock["mono"] += seconds
+            self.app._follow_other_audio()
+
+        self.app._entry_text.set("10")
+        self.app.apply_settings(replace(self.app.settings, music_enabled=True, seconds_mode=False))
+        self.app.toggle()
+        self.assertEqual(self.app.sound.music.mode, "playing")
+        step(0.5, True)
+        self.assertEqual(self.app.sound.music.mode, "playing")  # A short sound changes nothing
+        step(0.5, False)
+        step(0.5, True)
+        step(0.5, True)
+        step(0.5, True)
+        self.assertTrue(self.app.audio_hold.held)
+        self.assertEqual(self.app.sound.music.mode, "paused")
+        self.app._sync_music()  # As each tick does while the timer runs
+        self.assertEqual(self.app.sound.music.mode, "paused")
+        self.assertEqual(self.app.timer.state, State.RUNNING)
+        for _ in range(10):
+            step(0.5, False)
+        self.assertEqual(self.app.sound.music.mode, "paused")  # Not yet quiet for five seconds
+        step(0.5, False)
+        self.assertEqual(self.app.sound.music.mode, "playing")
+
+        step(0.5, True)
+        step(1, True)
+        self.assertEqual(self.app.sound.music.mode, "paused")
+        self.app.apply_settings(replace(self.app.settings, pause_music_for_other_audio=False))
+        self.app._follow_other_audio()
+        self.app._sync_music()  # As the next tick does
+        self.assertFalse(self.app.audio_hold.held)
+        self.assertEqual(self.app.sound.music.mode, "playing")
+        self.app.reset()
 
     def test_music_waits_for_the_full_wav_alarm_before_the_next_interval(self):
         from refocus_timer.settings import ASSETS
