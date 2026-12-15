@@ -31,7 +31,7 @@ class DesktopTests(unittest.TestCase):
             Settings(
                 duration=1, seconds_mode=True, minimize_to_tray=True, restart_fraction="1",
                 show_elapsed=False, auto_restart=False, message_enabled=True,
-                audio_file_enabled=False, music_enabled=False, loop_audio=False,
+                audio_file_enabled=False, music_enabled=False,
                 compact_tasks=False, global_hotkeys=False,
             ),
             self.store,
@@ -288,7 +288,7 @@ class DesktopTests(unittest.TestCase):
             if menu.type(index) == "command"
         ]
         self.assertEqual(
-            labels, ["Start", "Reset", "Take a break", "Compact mode", "Note a thought…", "Time report…", "Options…", "Save settings", "About", "Exit"],
+            labels, ["Start", "Reset", "Take a break", "Options…", "Note a thought…", "Time report…", "Compact mode", "Save settings", "About", "Exit"],
         )
         menu.invoke(0)
         self.assertEqual(self.app.timer.state, State.RUNNING)
@@ -607,6 +607,24 @@ class DesktopTests(unittest.TestCase):
         report.close()
         self.assertIsNone(self.app.report)
 
+    def test_alarm_plays_once_when_the_countdown_restarts_without_music(self):
+        from refocus_timer.timer import State
+
+        self.app.apply_settings(replace(
+            self.app.settings, auto_restart=True, message_enabled=False, audio_file_enabled=True,
+            music_enabled=False, ticking=True,
+        ))
+        now = 0
+        self.app.timer._clock = lambda: now
+        self.app.toggle()
+        now = 1
+        self.wait_for(lambda: self.app.timer.overruns == 1)
+        self.assertEqual(self.app.timer.state, State.RUNNING)
+        # The alarm is never left looping into the next countdown; only ticking may loop.
+        alarm = self.app.store.resolve_file(self.app.settings.audio_file)
+        self.assertNotEqual(self.app.sound.audio.current, (alarm, True))
+        self.app.reset()
+
     def test_compact_mode_can_keep_the_task_line_as_a_reminder(self):
         self.root.geometry("420x255")
         self.root.update()
@@ -900,7 +918,7 @@ class DesktopTests(unittest.TestCase):
         self.app.sound.tracks = (first, second)
         self.app.apply_settings(replace(
             self.app.settings, auto_restart=True, message_enabled=False, audio_file_enabled=True,
-            audio_file=str(Path("sounds") / "alarm_03.wav"), loop_audio=True, music_enabled=True,
+            audio_file=str(Path("sounds") / "alarm_03.wav"), music_enabled=True,
         ))
         now = 0
         self.app.timer._clock = lambda: now

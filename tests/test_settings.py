@@ -19,7 +19,7 @@ class SettingsTests(unittest.TestCase):
             wanted = Settings(
                 duration=90, always_on_top=True, minimize_to_tray=True, auto_start=True,
                 hide_seconds=True, show_elapsed=True, red_after_restarts=7, click_time=False, double_click_time=False,
-                auto_restart=True, restart_fraction="0.9", loop_audio=True, ticking=True, auto_save=False,
+                auto_restart=True, restart_fraction="0.9", ticking=True, auto_save=False,
                 seconds_mode=True, message="100% prêt", message_enabled=False,
                 tray_message="⏰", tray_message_enabled=True, audio_file=r".\a.wav",
                 audio_file_enabled=True, music_enabled=True, music_volume=35, run_app=r"C:\A B\test.exe", run_app_enabled=True,

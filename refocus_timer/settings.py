@@ -59,7 +59,6 @@ class Settings:
     double_click_time: bool = True
     auto_restart: bool = True
     restart_fraction: str = "0.5"
-    loop_audio: bool = True
     ticking: bool = False
     auto_save: bool = True
     seconds_mode: bool = False
@@ -116,7 +115,7 @@ INI_KEYS = {
         "global_hotkeys": "GlobalHotkeys", "click_time": "ClickTime",
         "double_click_time": "DoubleClickTime", "auto_restart": "AutoRestart",
         "restart_fraction": "RestartFraction",
-        "loop_audio": "LoopAudio", "ticking": "TickingEnabled",
+        "ticking": "TickingEnabled",
         "auto_save": "AutoSave", "seconds_mode": "SecondsMode",
     },
     "Alarms": {

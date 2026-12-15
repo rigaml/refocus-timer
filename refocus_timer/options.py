@@ -357,10 +357,6 @@ class Options(tk.Toplevel):
             enabled.trace_add("write", sync_controls)
             sync_controls()
 
-        ttk.Checkbutton(
-            page, text="Loop alarm audio", variable=self._variable("loop_audio", tk.BooleanVar),
-        ).grid(row=len(ALARM_OPTIONS) * 2, column=0, sticky="w", pady=(8, 0))
-
     def _browse(self, key: str) -> None:
         existing = self._store.resolve_file(self._values[key].get())
         audio = key == "audio_file"
