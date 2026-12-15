@@ -270,7 +270,7 @@ class DesktopTests(unittest.TestCase):
             if menu.type(index) == "command"
         ]
         self.assertEqual(
-            labels, ["Start", "Reset", "Take a break", "Compact mode", "Options…", "Save settings", "About", "Exit"],
+            labels, ["Start", "Reset", "Take a break", "Compact mode", "Time report…", "Options…", "Save settings", "About", "Exit"],
         )
         menu.invoke(0)
         self.assertEqual(self.app.timer.state, State.RUNNING)
@@ -523,6 +523,67 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.app._todays_breaks(), (None, None))
         self.app._render()
         self.assertEqual(self.app._since_break_text.get(), "")
+
+    def test_report_shows_day_and_week_totals_and_moves_between_days(self):
+        from datetime import datetime, timedelta
+        from refocus_timer.tasks import BREAK_TASK, Record
+
+        now = datetime(2026, 12, 13, 18, 0)
+        self.app._now = lambda: now
+
+        def session(day_offset, hour, minutes, task):
+            start = datetime(2026, 12, 13, hour) + timedelta(days=day_offset)
+            self.app.log.append(Record(start, start + timedelta(minutes=minutes), minutes * 60, task))
+
+        session(0, 9, 90, "WORK")
+        session(0, 11, 30, "STUDY")
+        session(0, 12, 30, BREAK_TASK)
+        session(-1, 10, 60, "WORK")
+        session(-8, 10, 60, "SELF")  # Outside the seven days
+
+        def texts(group):
+            return [child.cget("text") for child in group.winfo_children() if isinstance(child, ttk.Label)]
+
+        from tkinter import ttk
+        self.app.show_report()
+        report = self.app.report
+        self.root.update()
+        self.assertEqual(report._title.cget("text"), "Sunday 13 December 2026")
+        self.assertEqual(str(report._span.cget("text")), "09:00 – 12:30 (3:30), 2:00 on tasks")
+        self.assertEqual(texts(report._day_group), [
+            "WORK", "1:30", "60%", "STUDY", "0:30", "20%", BREAK_TASK, "0:30", "20%", "Total", "2:30",
+        ])
+        self.assertEqual(texts(report._week_group)[:3], ["WORK", "2:30", "71%"])
+        self.assertNotIn("SELF", texts(report._week_group))
+        self.assertTrue(report._next.instate(("disabled",)))
+        report.move(1)
+        self.assertEqual(report.day, now.date())
+
+        report.event_generate("<Left>")
+        self.assertEqual(report._title.cget("text"), "Saturday 12 December 2026")
+        self.assertEqual(texts(report._day_group), ["WORK", "1:00", "100%", "Total", "1:00"])
+        self.assertFalse(report._today.instate(("disabled",)))
+        for _ in range(3):
+            report.move(-1)
+        self.assertEqual(str(report._span.cget("text")), "Nothing recorded on this day.")
+        self.assertEqual(texts(report._day_group), ["No sessions."])
+        report.show_today()
+        self.assertEqual(report.day, now.date())
+
+        # A session recorded while the report is open appears in it.
+        self.app._task_text.set("SELF")
+        self.app._entry_text.set("0")
+        clock = {"mono": 0.0}
+        self.app._monotonic = lambda: clock["mono"]
+        self.app.toggle()
+        clock["mono"] = 120.0
+        self.app.reset()
+        self.assertIn("SELF", texts(report._day_group))
+
+        self.app.show_report()
+        self.assertIs(self.app.report, report)
+        report.close()
+        self.assertIsNone(self.app.report)
 
     def test_hiding_the_task_line_selects_empty_and_keeps_the_clock_size(self):
         from refocus_timer.tasks import EMPTY_TASK

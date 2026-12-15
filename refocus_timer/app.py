@@ -11,6 +11,7 @@ from tkinter import font, messagebox, ttk
 from .alerts import open_file, open_target
 from .music import numbered_tracks
 from .options import DISPLAY_BACKGROUND, DISPLAY_FOREGROUND, Options, font_attributes
+from .report import Report
 from .settings import ASSETS, Position, Settings, SettingsStore, color_hex
 from .soundtrack import SoundError, Soundtrack
 from .tasks import BREAK_TASK, EMPTY_TASK, TASKS_FILE, Session, SessionLog, TaskList, worth_keeping
@@ -77,6 +78,7 @@ class RefocusTimer:
         self.sound = Soundtrack(numbered_tracks(ASSETS / "music"))
         self.sound.set_music_volume(settings.music_volume)
         self.options = None
+        self.report = None
         self.alarm = None
         self.tray = None
         self.compact = False
@@ -390,6 +392,8 @@ class RefocusTimer:
                 parent=self.root,
             )
         self._refresh_comments()
+        if self.report:
+            self.report.refresh()
 
     def _apply_window_bindings(self) -> None:
         for shortcut, action in (
@@ -397,7 +401,7 @@ class RefocusTimer:
             ("<Control-Return>", self.toggle), ("<Control-r>", self.reset),
             ("<Control-q>", self.close), ("<Control-s>", self.save),
             ("<Control-t>", self.show_options), ("<Control-m>", self.toggle_compact),
-            ("<Control-b>", self.take_break),
+            ("<Control-b>", self.take_break), ("<Control-d>", self.show_report),
             ("<Escape>", self.close),
         ):
             self.root.bind(shortcut, partial(self._key_action, action))
@@ -692,6 +696,7 @@ class RefocusTimer:
             ("End break" if self.on_break else "Take a break", self.take_break, "Ctrl+B"),
             None,
             ("Show controls" if self.compact else "Compact mode", self.toggle_compact, "Ctrl+M"),
+            ("Time report…", self.show_report, "Ctrl+D"),
             ("Options…", self.show_options, "Ctrl+T"),
             ("Save settings", self.save, "Ctrl+S"),
             None,
@@ -733,7 +738,7 @@ class RefocusTimer:
                 ("Show Refocus Timer", self.show_window),
                 (self._toggle_button.cget("text"), self.toggle), ("Reset", self.reset),
                 ("End break" if self.on_break else "Take a break", self.take_break),
-                ("Options…", self.show_options), None,
+                ("Time report…", self.show_report), ("Options…", self.show_options), None,
                 ("About", self.show_about), ("Exit", self.close),
             ),
         )
@@ -956,6 +961,22 @@ class RefocusTimer:
         self.root.update_idletasks()
         self._update_minimum_size()
         self._restore_size((self.root.winfo_width(), clock_height + self._controls.winfo_reqheight()))
+
+    def show_report(self) -> None:
+        if self.alarm:
+            self.alarm.lift()
+        elif self.report:
+            self.report.deiconify()
+            self.report.lift()
+            self.report.focus_set()
+        else:
+            self.show_window()
+            self.report = Report(self.root, self.log, lambda: self._now(), self._report_closed)
+            self.report.attributes("-topmost", self.settings.always_on_top)
+            self.report.focus_set()
+
+    def _report_closed(self) -> None:
+        self.report = None
 
     def show_options(self) -> None:
         if self.alarm:
