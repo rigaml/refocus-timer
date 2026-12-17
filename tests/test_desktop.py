@@ -63,7 +63,7 @@ class DesktopTests(unittest.TestCase):
         display = self.app._display
         self.assertGreaterEqual(display.winfo_width(), display.winfo_reqwidth())
         self.assertGreaterEqual(display.winfo_height(), display.winfo_reqheight())
-        since_break, break_button, entry, toggle, reset, menu = self.app._buttons.pack_slaves()
+        since_break, entry, toggle, reset, break_button, menu = self.app._buttons.pack_slaves()
         self.assertIs(since_break, self.app._since_break)
         self.assertIs(break_button, self.app._break_button)
         self.assertIs(entry, self.app.entry)
@@ -216,9 +216,16 @@ class DesktopTests(unittest.TestCase):
         elapsed, overruns = self.app._elapsed_display, self.app._overrun_display
         stopped, display = self.app._stopped_display, self.app._display
         self.root.update()
-        # Clock, then the restart count at the clock's size, then elapsed over since-stopped.
+        # Clock, then the restart count at the clock's size, centered in the space before the
+        # elapsed time, which is over since-stopped.
         self.assertGreaterEqual(overruns.winfo_rootx(), display.winfo_rootx() + display.winfo_width())
         self.assertGreaterEqual(elapsed.winfo_rootx(), overruns.winfo_rootx() + overruns.winfo_width())
+        self.assertEqual(str(overruns.cget("anchor")), "center")
+        gap_before, gap_after = (
+            overruns.winfo_rootx() - (display.winfo_rootx() + display.winfo_width()),
+            elapsed.winfo_rootx() - (overruns.winfo_rootx() + overruns.winfo_width()),
+        )
+        self.assertLessEqual(abs(gap_before - gap_after), 1)
         self.assertGreaterEqual(stopped.winfo_rooty(), elapsed.winfo_rooty() + elapsed.winfo_height())
         self.assertEqual(str(overruns.cget("font")), str(display.cget("font")))
         self.assertLess(abs(self.app._elapsed_font.cget("size")), abs(self.app._clock_font.cget("size")))
@@ -288,14 +295,11 @@ class DesktopTests(unittest.TestCase):
             if menu.type(index) == "command"
         ]
         self.assertEqual(
-            labels, ["Start", "Reset", "Take a break", "Options…", "Note a thought…", "Time report…", "Compact mode", "Save settings", "About", "Exit"],
+            labels, ["Start", "Reset", "Take a break", "Options…", "Note a thought…", "Time report…", "Save settings", "About", "Exit"],
         )
         menu.invoke(0)
         self.assertEqual(self.app.timer.state, State.RUNNING)
         self.assertEqual(self.app.command_menu().entrycget(0, "label"), "Pause")
-        menu.invoke(menu.index("Compact mode"))
-        self.assertTrue(self.app.compact)
-        self.assertEqual(self.app.command_menu().entrycget("Show controls", "label"), "Show controls")
 
     def test_moving_to_a_monitor_with_another_scale_rescales_fonts_and_window(self):
         from tkinter import font
@@ -500,21 +504,23 @@ class DesktopTests(unittest.TestCase):
             self.app._render()
 
         self.app._render()
-        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since break")
         self.app._entry_text.set("0")
         self.app._task_text.set("WORK")
         self.app._comment_text.set("report")
         self.app.toggle()
         advance(50 * 60)
-        self.assertEqual(self.app._since_break_text.get(), "00:50 since")
+        self.assertEqual(self.app._since_break_text.get(), "00:50 since break")
 
         # A break ends the work session, then counts up in the break color.
         self.app.take_break()
         self.assertTrue(self.app.on_break)
         self.assertEqual(self.app.timer.state, State.READY)
-        self.assertEqual(self.app._break_button.cget("text"), "End break")
+        self.assertEqual(self.app._task_text.get(), BREAK_TASK)
+        self.assertEqual(str(self.app._task.cget("state")), "disabled")
+        self.assertEqual(self.app.current_task, "WORK")
         self.assertEqual(str(self.app._display.cget("foreground")), BREAK_COLOR)
-        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since break")
         advance(7 * 60 + 5)
         self.assertEqual(self.app._time_text.get(), "00:07:05")
         self.assertTrue(self.root.title().startswith("Break 00:07:05"))
@@ -524,11 +530,12 @@ class DesktopTests(unittest.TestCase):
         self.app.toggle()
         self.assertFalse(self.app.on_break)
         self.assertEqual(self.app.timer.state, State.RUNNING)
-        self.assertEqual(self.app._break_button.cget("text"), "Break")
+        self.assertEqual(self.app._task_text.get(), "WORK")
+        self.assertEqual(str(self.app._task.cget("state")), "readonly")
         work, rest = self.app.log.records()
         self.assertEqual((rest.task, rest.comment, rest.active, rest.total), (BREAK_TASK, "", 425, 425))
         advance(20 * 60)
-        self.assertEqual(self.app._since_break_text.get(), "00:20 since")
+        self.assertEqual(self.app._since_break_text.get(), "00:20 since break")
 
         # Ending a break with its button leaves the timer ready.
         self.app.take_break()
@@ -536,7 +543,7 @@ class DesktopTests(unittest.TestCase):
         self.app.take_break()
         self.assertFalse(self.app.on_break)
         self.assertEqual(self.app.timer.state, State.READY)
-        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since break")
         self.assertEqual([r.task for r in self.app.log.records()], ["WORK", BREAK_TASK, "WORK", BREAK_TASK])
 
         # Today's last break is found again at launch. Yesterday's breaks are not.
@@ -544,7 +551,7 @@ class DesktopTests(unittest.TestCase):
         clock["wall"] += timedelta(days=1)
         self.assertEqual(self.app._todays_breaks(), (None, None))
         self.app._render()
-        self.assertEqual(self.app._since_break_text.get(), "00:00 since")
+        self.assertEqual(self.app._since_break_text.get(), "00:00 since break")
 
     def test_report_shows_day_and_week_totals_and_moves_between_days(self):
         from datetime import datetime, timedelta
@@ -553,11 +560,11 @@ class DesktopTests(unittest.TestCase):
         now = datetime(2026, 12, 13, 18, 0)
         self.app._now = lambda: now
 
-        def session(day_offset, hour, minutes, task):
+        def session(day_offset, hour, minutes, task, estimate=""):
             start = datetime(2026, 12, 13, hour) + timedelta(days=day_offset)
-            self.app.log.append(Record(start, start + timedelta(minutes=minutes), minutes * 60, task))
+            self.app.log.append(Record(start, start + timedelta(minutes=minutes), minutes * 60, task, "", 0, estimate))
 
-        session(0, 9, 90, "WORK")
+        session(0, 9, 90, "WORK", "60")
         session(0, 11, 30, "STUDY")
         session(0, 12, 30, BREAK_TASK)
         session(-1, 10, 60, "WORK")
@@ -572,10 +579,13 @@ class DesktopTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(report._title.cget("text"), "Sunday 13 December 2026")
         self.assertEqual(str(report._span.cget("text")), "09:00 – 12:30 (3:30), 2:00 on tasks")
+        # Breaks are listed without a share and are not part of the total.
+        summary = "Estimates: 50% accurate over 1 session, took 150% of the time expected"
         self.assertEqual(texts(report._day_group), [
-            "WORK", "1:30", "60%", "STUDY", "0:30", "20%", BREAK_TASK, "0:30", "20%", "Total", "2:30",
+            "WORK", "1:30", "75%", "STUDY", "0:30", "25%", BREAK_TASK, "0:30", "Total work", "2:00", summary,
         ])
-        self.assertEqual(texts(report._week_group)[:3], ["WORK", "2:30", "71%"])
+        self.assertEqual(texts(report._week_group)[:3], ["WORK", "2:30", "83%"])
+        self.assertEqual(texts(report._week_group)[-1], summary)
         self.assertNotIn("SELF", texts(report._week_group))
         self.assertTrue(report._next.instate(("disabled",)))
         report.move(1)
@@ -583,7 +593,7 @@ class DesktopTests(unittest.TestCase):
 
         report.event_generate("<Left>")
         self.assertEqual(report._title.cget("text"), "Saturday 12 December 2026")
-        self.assertEqual(texts(report._day_group), ["WORK", "1:00", "100%", "Total", "1:00"])
+        self.assertEqual(texts(report._day_group), ["WORK", "1:00", "100%", "Total work", "1:00"])
         self.assertFalse(report._today.instate(("disabled",)))
         for _ in range(3):
             report.move(-1)

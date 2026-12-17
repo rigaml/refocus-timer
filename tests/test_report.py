@@ -2,7 +2,8 @@ from datetime import date, datetime, timedelta
 import unittest
 
 from refocus_timer.report import (
-    day_range, day_span, estimates, hours_minutes, seconds_within, signed_hours_minutes, task_pauses, task_totals,
+    day_range, day_span, estimate_accuracy, estimate_summary, estimates, hours_minutes, seconds_within,
+    signed_hours_minutes, task_pauses, task_totals,
 )
 from refocus_timer.tasks import BREAK_TASK, Record
 
@@ -62,6 +63,32 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(estimates(records, DAY), [(records[0], 45 * 60)])
         self.assertEqual(signed_hours_minutes(300), "+0:05")
         self.assertEqual(signed_hours_minutes(-3900), "−1:05")
+
+    def test_estimate_accuracy_averages_each_sessions_error_against_its_estimate(self):
+        def estimated(start: str, minutes: int, estimate: str, day: date = DAY) -> Record:
+            base = record(start, minutes, "WORK", day=day)
+            return Record(base.start, base.end, base.active, "WORK", "", 0, estimate)
+
+        records = [
+            estimated("09:00", 20, "10"),  # Took twice as long: 100% off
+            estimated("10:00", 45, "60"),  # 25% off
+            estimated("12:00", 30, ""),  # No estimate
+            record("13:00", 15, BREAK_TASK),
+            estimated("09:00", 30, "30", day=DAY - timedelta(days=2)),  # Exactly right, earlier in the week
+        ]
+        today = estimate_accuracy(records, *day_range(DAY))
+        self.assertEqual((today.sessions, today.expected, today.actual), (2, 70 * 60, 65 * 60))
+        self.assertAlmostEqual(today.accuracy, 0.375)
+        self.assertAlmostEqual(today.ratio, 65 / 70)
+        week = estimate_accuracy(records, *day_range(DAY, 7))
+        self.assertEqual(week.sessions, 3)
+        self.assertAlmostEqual(week.accuracy, 1 - (1 + 0.25 + 0) / 3)
+        self.assertIsNone(estimate_accuracy(records, *day_range(DAY + timedelta(days=1))))
+        # Accuracy does not go below zero, however far off an estimate was.
+        self.assertEqual(estimate_accuracy([estimated("09:00", 50, "10")], *day_range(DAY)).accuracy, 0)
+        self.assertEqual(
+            estimate_summary(today), "Estimates: 38% accurate over 2 sessions, took 93% of the time expected",
+        )
 
     def test_hours_and_minutes(self):
         self.assertEqual(hours_minutes(0), "0:00")

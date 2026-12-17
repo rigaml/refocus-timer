@@ -124,6 +124,7 @@ class RefocusTimer:
         self._comment_text = tk.StringVar(root)
         self._since_break_text = tk.StringVar(root)
         self.on_break = False
+        self._task_before_break: str | None = None  # The selection BREAK replaces in the dropdown
         self._break_color_shown = False
         self.log.recover(settings.min_record_minutes)
         try:
@@ -207,7 +208,7 @@ class RefocusTimer:
         )
         # Wide enough for two digits, so the layout does not shift when the count reaches 10.
         self._overrun_display = tk.Label(
-            self._clock_area, textvariable=self._overrun_text, font=self._clock_font, width=3, anchor="w",
+            self._clock_area, textvariable=self._overrun_text, font=self._clock_font, width=3, anchor="center",
             borderwidth=0, highlightthickness=0, padx=0, pady=CLOCK_PADDING,
         )
         # Equal extra space above and below keeps the pair centered beside the clock.
@@ -218,12 +219,11 @@ class RefocusTimer:
         self._controls.pack(fill="x")
         self._build_task_line()
         self._buttons = ttk.Frame(self._controls)
-        self._buttons.pack(anchor="e")
+        self._buttons.pack(fill="x")
         self._sync_task_line()
-        self._since_break = ttk.Label(self._buttons, textvariable=self._since_break_text)
-        self._since_break.pack(side="left", padx=(0, 4))
-        self._break_button = ttk.Button(self._buttons, text="Break", width=9, command=self.take_break)
-        self._break_button.pack(side="left", padx=(0, 6))
+        # Left-aligned at the edge of the row while the controls stay at the right.
+        self._since_break = ttk.Label(self._buttons, textvariable=self._since_break_text, anchor="w")
+        self._since_break.pack(side="left", fill="x", expand=True, padx=(0, 4))
         validation = (self.root.register(self._valid_keystroke), "%P")
         self.entry = ttk.Spinbox(
             self._buttons, from_=0, to=MAX_DURATION, increment=5, width=5,
@@ -232,7 +232,7 @@ class RefocusTimer:
         self.entry.pack(side="left", padx=(0, 3))
         self._control_images = {
             name: tk.PhotoImage(master=self.root, file=IMAGES / f"control_{icon}.png")
-            for name, icon in (("Start", "play"), ("Pause", "pause"), ("Reset", "stop"))
+            for name, icon in (("Start", "play"), ("Pause", "pause"), ("Reset", "stop"), ("Break", "break"))
         }
         self._toggle_button = ttk.Button(
             self._buttons, text="Start", image=self._control_images["Start"],
@@ -243,6 +243,12 @@ class RefocusTimer:
             self._buttons, text="Reset", image=self._control_images["Reset"],
             compound="none", style="Toolbutton", command=self.reset,
         ).pack(side="left")
+        # The break icon sits right of Reset.
+        self._break_button = ttk.Button(
+            self._buttons, text="Break", image=self._control_images["Break"],
+            compound="none", style="Toolbutton", command=self.take_break,
+        )
+        self._break_button.pack(side="left")
         # The commands live in this menu instead of a menu bar, which keeps the window short.
         self._menu_button = ttk.Button(
             self._buttons, text="⋯", width=2, style="Toolbutton", command=self._show_menu_below_button,
@@ -324,7 +330,10 @@ class RefocusTimer:
             self._task_line.pack(fill="x", pady=(0, 3), **place)
         else:
             self._task_line.pack_forget()
-            self._task_text.set(TASK_PROMPT)
+            if self._task_before_break is None:
+                self._task_text.set(TASK_PROMPT)
+            else:
+                self._task_before_break = TASK_PROMPT
             self._remember_task()
 
     def _task_selected(self, _event) -> None:
@@ -338,7 +347,7 @@ class RefocusTimer:
     @property
     def current_task(self) -> str:
         """The selected task, or an empty string when none is selected or the task line is hidden."""
-        task = self._task_text.get()
+        task = self._task_text.get() if self._task_before_break is None else self._task_before_break
         return "" if task == TASK_PROMPT or not self.settings.show_tasks else task
 
     @property
@@ -378,14 +387,14 @@ class RefocusTimer:
             self._last_break_end = self._now()
 
     def _since_break_label(self) -> str:
-        """The time since today's last break, or since today's first session, beside the Break button."""
+        """The time since today's last break, or since today's first session, at the left of the controls."""
         today = self._now().date()
         since = next(
             (moment for moment in (self._last_break_end, self._day_start) if moment and moment.date() == today),
             None,
         )
         seconds = 0 if since is None or self.on_break else max(0, int((self._now() - since).total_seconds()))
-        return f"{format_time(seconds, hide_seconds=True)} since"
+        return f"{format_time(seconds, hide_seconds=True)} since break"
 
     def _follow_session(self) -> None:
         """Start, pause, resume, or end the timed session to follow the timer."""
@@ -647,11 +656,18 @@ class RefocusTimer:
             )
 
     def _show_break(self, on_break: bool) -> None:
-        """Color the clock and relabel the Break button while a break is timed."""
+        """Color the clock and show BREAK in the task dropdown while a break is timed."""
         self._break_color_shown = on_break
+        if on_break and self._task_before_break is None:
+            self._task_before_break = self._task_text.get()
+            self._task_text.set(BREAK_TASK)
+            self._task.configure(state="disabled")
+        elif not on_break and self._task_before_break is not None:
+            self._task_text.set(self._task_before_break)
+            self._task_before_break = None
+            self._task.configure(state="readonly")
         color = BREAK_COLOR if on_break else color_hex(self.settings.font_color, DISPLAY_FOREGROUND)
         self._display.configure(foreground=color)
-        self._break_button.configure(text="End break" if on_break else "Break")
 
     def _finish(self) -> None:
         self.sound.stop_sound()
@@ -802,7 +818,6 @@ class RefocusTimer:
             ("Options…", self.show_options, "Ctrl+T"),
             ("Note a thought…", self.show_note, "Ctrl+N"),
             ("Time report…", self.show_report, "Ctrl+D"),
-            ("Show controls" if self.compact else "Compact mode", self.toggle_compact, "Ctrl+M"),
             ("Save settings", self.save, "Ctrl+S"),
             None,
             ("About", self.show_about, ""),
@@ -938,12 +953,12 @@ class RefocusTimer:
         self._overrun_display.pack_forget()
         self._display.pack_forget()
         if settings.show_elapsed:
-            # The count follows the clock digits closely; the small times stay at the right edge.
+            # The clock stays at the left and the small times at the right edge. Any spare width
+            # goes to the count, which is centered between them.
             self._elapsed_column.pack(side="right", fill="y")
-            # Any spare width goes left of the digits, so the count stays beside them.
-            self._display.configure(anchor="e")
-            self._display.pack(side="left", fill="both", expand=True)
-            self._overrun_display.pack(side="left", fill="y")
+            self._display.configure(anchor="w")
+            self._display.pack(side="left", fill="both")
+            self._overrun_display.pack(side="left", fill="both", expand=True)
         else:
             self._display.configure(anchor="center")
             self._display.pack(fill="both", expand=True)
@@ -1086,7 +1101,7 @@ class RefocusTimer:
         if self.compact and self._keep_task_line():
             self._buttons.pack_forget()
         elif not self._buttons.winfo_manager():
-            self._buttons.pack(anchor="e")
+            self._buttons.pack(fill="x")
 
     def _full_controls_height(self) -> int:
         height = self._controls.winfo_reqheight()
