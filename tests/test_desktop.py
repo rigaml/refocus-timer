@@ -560,11 +560,11 @@ class DesktopTests(unittest.TestCase):
         now = datetime(2026, 12, 13, 18, 0)
         self.app._now = lambda: now
 
-        def session(day_offset, hour, minutes, task):
+        def session(day_offset, hour, minutes, task, estimate=""):
             start = datetime(2026, 12, 13, hour) + timedelta(days=day_offset)
-            self.app.log.append(Record(start, start + timedelta(minutes=minutes), minutes * 60, task))
+            self.app.log.append(Record(start, start + timedelta(minutes=minutes), minutes * 60, task, "", 0, estimate))
 
-        session(0, 9, 90, "WORK")
+        session(0, 9, 90, "WORK", "60")
         session(0, 11, 30, "STUDY")
         session(0, 12, 30, BREAK_TASK)
         session(-1, 10, 60, "WORK")
@@ -579,10 +579,13 @@ class DesktopTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(report._title.cget("text"), "Sunday 13 December 2026")
         self.assertEqual(str(report._span.cget("text")), "09:00 – 12:30 (3:30), 2:00 on tasks")
+        # Breaks are listed without a share and are not part of the total.
+        summary = "Estimates: 50% accurate over 1 session, took 150% of the time expected"
         self.assertEqual(texts(report._day_group), [
-            "WORK", "1:30", "60%", "STUDY", "0:30", "20%", BREAK_TASK, "0:30", "20%", "Total", "2:30",
+            "WORK", "1:30", "75%", "STUDY", "0:30", "25%", BREAK_TASK, "0:30", "Total work", "2:00", summary,
         ])
-        self.assertEqual(texts(report._week_group)[:3], ["WORK", "2:30", "71%"])
+        self.assertEqual(texts(report._week_group)[:3], ["WORK", "2:30", "83%"])
+        self.assertEqual(texts(report._week_group)[-1], summary)
         self.assertNotIn("SELF", texts(report._week_group))
         self.assertTrue(report._next.instate(("disabled",)))
         report.move(1)
@@ -590,7 +593,7 @@ class DesktopTests(unittest.TestCase):
 
         report.event_generate("<Left>")
         self.assertEqual(report._title.cget("text"), "Saturday 12 December 2026")
-        self.assertEqual(texts(report._day_group), ["WORK", "1:00", "100%", "Total", "1:00"])
+        self.assertEqual(texts(report._day_group), ["WORK", "1:00", "100%", "Total work", "1:00"])
         self.assertFalse(report._today.instate(("disabled",)))
         for _ in range(3):
             report.move(-1)

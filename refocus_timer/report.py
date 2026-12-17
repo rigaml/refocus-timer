@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, time, timedelta
+from typing import NamedTuple
 import tkinter as tk
 from tkinter import ttk
 
@@ -63,6 +64,37 @@ def estimates(records: Iterable[Record], day: date) -> list[tuple[Record, int]]:
     ]
 
 
+class EstimateAccuracy(NamedTuple):
+    sessions: int
+    expected: float  # Seconds
+    actual: float  # Seconds
+    accuracy: float  # 1 when every estimate was exact, 0 when they were off by the estimate or more
+
+    @property
+    def ratio(self) -> float:
+        """The time taken as a share of the time expected. Above 1 means the estimates were too short."""
+        return self.actual / self.expected
+
+
+def estimate_accuracy(records: Iterable[Record], start: datetime, end: datetime) -> EstimateAccuracy | None:
+    """How close the estimates of sessions that started between start and end were to the time taken.
+
+    Each session's error is its difference from the estimate as a share of the estimate, so
+    a 10-minute task that takes 20 counts as much as a 60-minute one that takes 120. The
+    accuracy is one minus the average error. None if no session has an estimate.
+    """
+    rows = [
+        (minutes * 60, record.active) for record in records
+        if start <= record.start < end and (minutes := estimate_minutes(record)) is not None
+    ]
+    if not rows:
+        return None
+    error = sum(abs(actual - expected) / expected for expected, actual in rows) / len(rows)
+    return EstimateAccuracy(
+        len(rows), sum(expected for expected, _ in rows), sum(actual for _, actual in rows), max(0.0, 1 - error),
+    )
+
+
 def signed_hours_minutes(seconds: float) -> str:
     return ("+" if seconds >= 0 else "−") + hours_minutes(abs(seconds))
 
@@ -77,6 +109,15 @@ def day_span(records: Iterable[Record], day: date) -> tuple[datetime, datetime] 
     if not inside:
         return None
     return min(first for first, _ in inside), max(last for _, last in inside)
+
+
+def estimate_summary(accuracy: EstimateAccuracy) -> str:
+    """A line such as "Estimates: 82% accurate over 5 sessions, took 112% of the time expected"."""
+    sessions = f"{accuracy.sessions} session{'s' if accuracy.sessions != 1 else ''}"
+    return (
+        f"Estimates: {round(100 * accuracy.accuracy)}% accurate over {sessions}, "
+        f"took {round(100 * accuracy.ratio)}% of the time expected"
+    )
 
 
 def hours_minutes(seconds: float) -> str:
@@ -163,7 +204,10 @@ class Report(tk.Toplevel):
         self._week_group.configure(text=f"Last 7 days, {week_start.day} {week_start:%b} – {day.day} {day:%b}")
         for group, days in ((self._day_group, 1), (self._week_group, WEEK_DAYS)):
             bounds = day_range(day, days)
-            self._fill(group, task_totals(records, *bounds), task_pauses(records, *bounds))
+            self._fill(
+                group, task_totals(records, *bounds), task_pauses(records, *bounds),
+                estimate_accuracy(records, *bounds),
+            )
         self._fill_estimates(estimates(records, day))
 
     def _fill_estimates(self, rows: Sequence[tuple[Record, int]]) -> None:
@@ -186,13 +230,17 @@ class Report(tk.Toplevel):
                 row=row, column=3, sticky="e",
             )
 
-    def _fill(self, group: ttk.LabelFrame, totals: Sequence[tuple[str, float]], pauses: dict[str, int]) -> None:
+    def _fill(
+        self, group: ttk.LabelFrame, totals: Sequence[tuple[str, float]], pauses: dict[str, int],
+        accuracy: EstimateAccuracy | None,
+    ) -> None:
         for child in group.winfo_children():
             child.destroy()
         if not totals:
             ttk.Label(group, text="No sessions.", foreground=MUTED).grid(sticky="w")
             return
-        total = sum(seconds for _, seconds in totals)
+        # Breaks are listed, but only work counts toward the total and the shares.
+        total = sum(seconds for task, seconds in totals if task != BREAK_TASK)
         widest = max(seconds for _, seconds in totals)
         for row, (task, seconds) in enumerate(totals):
             ttk.Label(group, text=task).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=1)
@@ -201,14 +249,20 @@ class Report(tk.Toplevel):
             length = max(2, round(BAR_WIDTH * seconds / widest))
             bar.create_rectangle(0, 0, length, BAR_HEIGHT, width=0, fill=BREAK_COLOR if task == BREAK_TASK else WORK_COLOR)
             ttk.Label(group, text=hours_minutes(seconds), anchor="e", width=6).grid(row=row, column=2, sticky="e", padx=(10, 0))
-            ttk.Label(group, text=f"{round(100 * seconds / total)}%", anchor="e", width=5).grid(row=row, column=3, sticky="e")
+            if task != BREAK_TASK:
+                ttk.Label(group, text=f"{round(100 * seconds / total)}%", anchor="e", width=5).grid(row=row, column=3, sticky="e")
             if count := pauses.get(task, 0):
                 ttk.Label(group, text=f"{count} pause{'s' if count != 1 else ''}", foreground=MUTED).grid(
                     row=row, column=4, sticky="w", padx=(10, 0),
                 )
         ttk.Separator(group).grid(row=len(totals), column=0, columnspan=5, sticky="ew", pady=4)
-        ttk.Label(group, text="Total").grid(row=len(totals) + 1, column=0, sticky="w")
-        ttk.Label(group, text=hours_minutes(total), anchor="e", width=6).grid(row=len(totals) + 1, column=2, sticky="e", padx=(10, 0))
+        last = len(totals) + 1
+        ttk.Label(group, text="Total work").grid(row=last, column=0, sticky="w")
+        ttk.Label(group, text=hours_minutes(total), anchor="e", width=6).grid(row=last, column=2, sticky="e", padx=(10, 0))
+        if accuracy:
+            ttk.Label(group, text=estimate_summary(accuracy), foreground=MUTED).grid(
+                row=last + 1, column=0, columnspan=5, sticky="w", pady=(4, 0),
+            )
 
     def close(self) -> None:
         self.destroy()
